@@ -632,7 +632,8 @@ class QueueCog(commands.Cog):
                 p = db.get_player(guild.id, pid)
                 if p:
                     mode_stats = db.get_player_mode_stats(guild.id, pid, mode)
-                    players.append({**p, "mmr": mode_stats["mmr"], "wins": mode_stats["wins"], "losses": mode_stats["losses"]})
+                    players.append({**p, "mmr": mode_stats["mmr"], "wins": mode_stats["wins"], "losses": mode_stats["losses"],
+                                    "platform": platforms[pid]})
 
             session_cog = self.bot.get_cog("SessionCog")
             old_message = self._reset_mode_state(guild.id, mode)

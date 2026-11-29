@@ -21,7 +21,7 @@ async def main():
             m = g.add_member(uid); m.join(lobby); db.ensure_player(g.id, uid, m.display_name)
             if uid < first + 2: db.set_captain(g.id, uid, True)
             p = db.get_player(g.id, uid); st = db.get_player_mode_stats(g.id, uid, "rivals")
-            out.append({**p, "mmr": st["mmr"], "wins": st["wins"], "losses": st["losses"]})
+            out.append({**p, "mmr": st["mmr"], "wins": st["wins"], "losses": st["losses"], "platform": "PC"})
         return out
 
     s1 = await cog.start_session(g, "rivals", players(100), announce.id)
@@ -35,17 +35,11 @@ async def main():
     vc2 = {t["voice_channel_id"] for t in st2["teams"].values()}
     assert len(vc1) == 2 and len(vc2) == 2 and not (vc1 & vc2)
     assert st1["bench_channel_id"] != st2["bench_channel_id"]
-    # nobody is dragged (29 Nov 2026): each player is tagged next to their
-    # own session's team call, and is let into that call
+    # each (PC) player is in their own session's team call
     for st in (st1, st2):
-        announce = g.get_channel(st["announce_channel_id"])
-        calls = [m.content for m in announce.messages if (m.content or "").startswith("**Join your team's call:**")]
         for t in st["teams"].values():
-            line = next(l for c in calls for l in c.splitlines() if l.startswith(f"🔊 <#{t['voice_channel_id']}>"))
             for pid in t["on_field"]:
-                assert f"<@{pid}>" in line
-                assert g.get_member(pid).voice is None or g.get_member(pid).voice.channel.id != t["voice_channel_id"]
-                assert g.get_channel(t["voice_channel_id"]).overwrites[g.get_member(pid)].connect
+                assert g.get_member(pid).voice.channel.id == t["voice_channel_id"]
 
     # a result in game 1 doesn't touch game 2
     slot = st1["slots"][0]

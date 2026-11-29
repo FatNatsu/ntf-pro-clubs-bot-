@@ -17,7 +17,9 @@ def vs(ch): return types.SimpleNamespace(channel=ch)
 async def settle(): 
     for _ in range(5): await asyncio.sleep(0.01)
 
-async def make(mode, n_players, gid):
+async def make(mode, n_players, gid, platform="PC"):
+    """platform: what everyone picked when readying up ("PC" is dragged into
+    the team calls, "Console" isn't), or a function of the player's index."""
     g = fakes.Guild(gid)
     progress = g._mk("in-progress", "text"); adminlog = g._mk("admin-log", "text"); announce = g._mk("queue", "text")
     history = g._mk("session-history", "text"); db.upsert_guild_config(g.id, history_channel_id=history.id)
@@ -31,7 +33,8 @@ async def make(mode, n_players, gid):
         db.ensure_player(g.id, uid, m.display_name)
         if i < config.MODE_TEAMS[mode]: db.set_captain(g.id, uid, True)
         p = db.get_player(g.id, uid); st = db.get_player_mode_stats(g.id, uid, mode)
-        players.append({**p, "mmr": st["mmr"], "wins": st["wins"], "losses": st["losses"]})
+        players.append({**p, "mmr": st["mmr"], "wins": st["wins"], "losses": st["losses"],
+                        "platform": platform(i) if callable(platform) else platform})
     for uid in range(201, 206):
         m = g.add_member(uid); m.join(lobby); db.ensure_player(g.id, uid, m.display_name)
     admin = g.add_member(900, admin=True)

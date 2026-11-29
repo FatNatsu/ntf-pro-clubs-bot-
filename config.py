@@ -173,12 +173,15 @@ ADMIN_LOG_CHANNEL_NAME = "🔒 admin-log"            # permanent, created once v
 SEASON_ARCHIVE_CHANNEL_NAME = "🏅 season-archive"  # permanent, created once via /ntf_setup - top 5 snapshot whenever a season resets
 QUEUE_CHANNEL_NAME = "🎮 ntf-queue"                # permanent, created once via /ntf_setup
 
-# Whether the bot drags players between voice channels when a session starts,
-# a sub comes on, or someone is transferred. Off (Founder, 29 Nov 2026): being
-# moved knocks console players about, so everyone joins their own team's call
-# from the link in the start message. The team calls still only let in the
-# right players. (The end-of-session move is separate: /end_vc, empty = off.)
-MOVE_PLAYERS_IN_VOICE = False
+# Which platforms (as picked when readying up) the bot drags between voice
+# channels when a session starts, a sub comes on, or someone is transferred
+# (Founder, 29 Nov 2026). PC players are moved as before; console players are
+# never moved - being moved knocks them about - so they get their team's call
+# link with a ping and join it themselves. Anyone whose platform isn't known
+# (e.g. a late bench player who never readied) is treated as console. The
+# team calls still only let in the right players. (The end-of-session move is
+# separate: /end_vc, empty = off.)
+DRAG_PLATFORMS = {"PC"}
 
 # How long the final standings stay visible in the match channels before the
 # session's voice channels (including session-control) are torn down.
