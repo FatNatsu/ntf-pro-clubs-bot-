@@ -267,10 +267,15 @@ class MatchControlView(discord.ui.View):
             # if a sub happens after this point but before the result is
             # reported, the sub won't count for THIS match, only future
             # ones, since they weren't part of the frozen snapshot.
+            # One game per round (Founder check, 29 Nov 2026): anyone already
+            # locked into another game this round (moved across mid-game) is
+            # left out of this lock, so they can't get two results in a round.
+            taken = self.cog._locked_in_other_game(state, self.session_id, self.match_id)
             state["match_rosters"][self.match_id] = {
-                "team_a": set(state["teams"][self.team_a_id]["on_field"]),
-                "team_b": set(state["teams"][self.team_b_id]["on_field"]),
+                "team_a": set(state["teams"][self.team_a_id]["on_field"]) - taken,
+                "team_b": set(state["teams"][self.team_b_id]["on_field"]) - taken,
             }
+            left_out = (set(state["teams"][self.team_a_id]["on_field"]) | set(state["teams"][self.team_b_id]["on_field"])) & taken
             state.setdefault("match_live_at", {}).setdefault(self.match_id, time.time())
             paused = state.setdefault("paused_matches", set())
             resumed = self.match_id in paused
@@ -285,6 +290,13 @@ class MatchControlView(discord.ui.View):
                 f"▶️ <@{interaction.user.id}> {'resumed' if resumed else 'marked'} **{self.team_a_club}** vs "
                 f"**{self.team_b_club}** {'— LIVE again' if resumed else 'as LIVE'}.",
             )
+            if left_out:
+                names = ", ".join(f"<@{pid}>" for pid in sorted(left_out))
+                await self.cog._log_action(
+                    self.session_id,
+                    f"⚠️ {names} already played another game this round, so this game won't count "
+                    f"towards their W-L or MMR (one game per round).",
+                )
         return callback
 
     def _make_pause_callback(self):
@@ -1324,6 +1336,23 @@ class SessionCog(commands.Cog):
                 await channel.edit(user_limit=target)
             except discord.HTTPException:
                 pass
+
+    def _locked_in_other_game(self, state, session_id, match_id):
+        """Players already locked into a DIFFERENT game of the same round of
+        this session (live, or reported and not undone). A locked roster
+        stays in match_rosters after its result, and is dropped on pause or
+        undo, so this covers both."""
+        match = db.get_match(match_id)
+        if not match:
+            return set()
+        taken = set()
+        for other_id, roster in state.get("match_rosters", {}).items():
+            if other_id == match_id:
+                continue
+            other = db.get_match(other_id)
+            if other and other["session_id"] == session_id and other["round_no"] == match["round_no"]:
+                taken |= set(roster["team_a"]) | set(roster["team_b"])
+        return taken
 
     def not_live_reason(self, session_id, match_id):
         """Why this match can't be reported yet, or None if it can."""
