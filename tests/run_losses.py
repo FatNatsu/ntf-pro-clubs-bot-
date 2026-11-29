@@ -98,6 +98,10 @@ async def main():
     ok = await cog.transfer_player(g, sid, st, mover, c)
     assert ok[0] if isinstance(ok, tuple) else ok, ok
     assert mover in st["teams"][c]["on_field"]
+    # not dragged (29 Nov 2026): told which call to join instead
+    announce = g.get_channel(st["announce_channel_id"])
+    assert any(f"<@{mover}> you've been moved onto" in (m.content or "") and f"<#{st['teams'][c]['voice_channel_id']}>" in m.content
+               for m in announce.messages), "no join-the-call ping"
     await report(g, cog, st, x, s2, d)   # goes live now, with the mover on c
     await report(g, cog, st, x, s1, b)
     hist = check_counts(g, "league", "moved mid-game")

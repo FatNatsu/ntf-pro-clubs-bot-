@@ -6,15 +6,24 @@ exec(src)
 import admin_cog as A
 
 
+def join_calls(g, st):
+    """Players aren't dragged any more (29 Nov 2026): they tap the link and join."""
+    for t in st["teams"].values():
+        for pid in t["on_field"]:
+            g.get_member(pid).join(g.get_channel(t["voice_channel_id"]))
+
+
 async def main():
     # ---- not set: calls just close, as before
     g, cog, sid, st, x = await make("rivals", 12, 81)
+    join_calls(g, st)
     pid = next(iter(next(iter(st["teams"].values()))["on_field"]))
     await cog.end_session(sid, x["admin"])
     assert g.get_member(pid).voice is None or g.get_member(pid).voice.channel is None or g.get_member(pid).voice.channel.deleted
 
     # ---- set with /end_vc: players, the Bench and spectators all land there; others are left alone
     g, cog, sid, st, x = await make("league", 16, 82)
+    join_calls(g, st)
     hangout = g._mk("Hangout", "voice")
     elsewhere = g._mk("Other game", "voice")
     acog = A.AdminCog(cog.bot)
@@ -39,6 +48,7 @@ async def main():
 
     # ---- restart recovery moves people out before removing a cut-off session's calls
     g, cog, sid, st, x = await make("rivals", 12, 84)
+    join_calls(g, st)
     hangout = g._mk("Hangout", "voice"); db.upsert_guild_config(g.id, end_vc_id=hangout.id)
     expected = {m.id for t in st["teams"].values() for m in g.get_channel(t["voice_channel_id"]).members}
     bot2 = fakes.Bot(g); bot2.guilds = [g]

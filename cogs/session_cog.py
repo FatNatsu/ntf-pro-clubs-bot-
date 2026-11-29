@@ -423,6 +423,8 @@ class TransferDestinationView(discord.ui.View):
         club_name = state["teams"][dest_team_id]["club_name"]
         if not added:
             await interaction.followup.send(f"❌ Transfer blocked: {reason}.", ephemeral=True)
+        elif not config.MOVE_PLAYERS_IN_VOICE:
+            await interaction.followup.send(f"<@{self.player_id}> is now on {club_name} — they've been told which call to join.", ephemeral=True)
         elif moved:
             await interaction.followup.send(f"Moved <@{self.player_id}> onto {club_name}.", ephemeral=True)
         else:
@@ -1443,7 +1445,11 @@ class SessionCog(commands.Cog):
             try:
                 setup_msg = await announce_channel.send(
                     f"⏳ **Setting up NTF {mode.title()} Session #{_num(session_id)}** — {', '.join(club_names)}. "
-                    f"Jump into any voice channel now and you'll be moved to your team automatically."
+                    + (
+                        "Jump into any voice channel now and you'll be moved to your team automatically."
+                        if config.MOVE_PLAYERS_IN_VOICE else
+                        "Your team's call link is coming in a moment."
+                    )
                 )
             except discord.HTTPException:
                 setup_msg = None
@@ -1562,8 +1568,9 @@ class SessionCog(commands.Cog):
 
             for pid in member_ids:
                 db.add_team_member(team_id, pid, role="player")
-                move_tasks.append(voice_utils.move_member_to_channel(guild, pid, channel))
-                move_task_meta.append((pid, club_name))
+                if config.MOVE_PLAYERS_IN_VOICE:
+                    move_tasks.append(voice_utils.move_member_to_channel(guild, pid, channel))
+                    move_task_meta.append((pid, club_name))
 
             teams_state[team_id] = {
                 "club_name": club_name,
@@ -1614,8 +1621,9 @@ class SessionCog(commands.Cog):
             for bench_player in built_team["bench"]:
                 pid = bench_player["discord_id"]
                 db.add_team_member(built_team["_team_id"], pid, role="sub")
-                bench_move_tasks.append(voice_utils.move_member_to_channel(guild, pid, bench_channel))
-                bench_move_meta.append(pid)
+                if config.MOVE_PLAYERS_IN_VOICE:
+                    bench_move_tasks.append(voice_utils.move_member_to_channel(guild, pid, bench_channel))
+                    bench_move_meta.append(pid)
         if bench_move_tasks:
             bench_move_results = await asyncio.gather(*bench_move_tasks)
             for pid, (moved, reason) in zip(bench_move_meta, bench_move_results):
@@ -1694,6 +1702,19 @@ class SessionCog(commands.Cog):
                 if started_msg is None:
                     started_msg = await announce_channel.send(started_text)
                 announced.add(started_msg.id)
+                if not config.MOVE_PLAYERS_IN_VOICE:
+                    # Nobody is dragged (console players), so each team gets its
+                    # call link with its players tagged. A NEW message, not an
+                    # edit, because only a new message pings them.
+                    call_lines = [
+                        f"🔊 <#{info['voice_channel_id']}> — " + " ".join(f"<@{pid}>" for pid in sorted(info["on_field"]))
+                        for info in teams_state.values()
+                    ]
+                    bench_ids = [b["discord_id"] for t in built for b in t["bench"]]
+                    if bench_ids:
+                        call_lines.append(f"🪑 <#{bench_channel.id}> — " + " ".join(f"<@{pid}>" for pid in bench_ids))
+                    calls_msg = await announce_channel.send("**Join your team's call:**\n" + "\n".join(call_lines))
+                    announced.add(calls_msg.id)
                 if failed_moves:
                     # Discord can only move someone who's already connected to a
                     # voice channel somewhere - this can't be forced, so anyone
@@ -2773,7 +2794,10 @@ class SessionCog(commands.Cog):
                     break
 
             await voice_utils.allow_member_in_channel(team_channel, incoming, connect=True)
-            moved, move_fail_reason = await voice_utils.move_member_to_channel(guild, incoming.id, team_channel)
+            if config.MOVE_PLAYERS_IN_VOICE:
+                moved, move_fail_reason = await voice_utils.move_member_to_channel(guild, incoming.id, team_channel)
+            else:
+                moved, move_fail_reason = False, None
 
             state["teams"][team_id]["on_field"].add(incoming.id)
             db.add_team_member(team_id, incoming.id, "player")
@@ -2798,7 +2822,10 @@ class SessionCog(commands.Cog):
 
         next_team_id = self._sub_turn_team(state)
         next_note = f" Next sub goes to **{state['teams'][next_team_id]['club_name']}**." if next_team_id is not None else ""
-        if moved:
+        if not config.MOVE_PLAYERS_IN_VOICE:
+            await interaction.followup.send(f"<@{incoming.id}> is on {club_name}.{next_note}", ephemeral=True)
+            await self._tell_to_join(guild, state, incoming.id, team_channel, f"you're subbed on for **{club_name}**")
+        elif moved:
             await interaction.followup.send(f"<@{incoming.id}> has been moved onto {club_name}.{next_note}", ephemeral=True)
         else:
             await interaction.followup.send(
@@ -2866,7 +2893,10 @@ class SessionCog(commands.Cog):
             moved, reason = False, "that user isn't in the bot's member cache for this server"
             if member:
                 await voice_utils.allow_member_in_channel(dest_channel, member, connect=True)
-                moved, reason = await voice_utils.move_member_to_channel(guild, player_id, dest_channel)
+                if config.MOVE_PLAYERS_IN_VOICE:
+                    moved, reason = await voice_utils.move_member_to_channel(guild, player_id, dest_channel)
+                else:
+                    moved, reason = False, None
 
             state["teams"][dest_team_id]["on_field"].add(player_id)
             db.add_team_member(dest_team_id, player_id, "player")
@@ -2886,8 +2916,22 @@ class SessionCog(commands.Cog):
                 state, {dest_team_id, from_team_id}, f"🔄 <@{player_id}> transferred{came_from} to **{club_name}**{note}"
             )
             await self._refresh_team_roster(session_id)
+            if not config.MOVE_PLAYERS_IN_VOICE:
+                await self._tell_to_join(guild, state, player_id, dest_channel, f"you've been moved onto **{club_name}**")
 
             return True, moved, reason
+
+    async def _tell_to_join(self, guild, state, player_id, channel, what):
+        """With dragging off, a player put on a team mid-session is pinged in
+        the session's announcements with the call to join. Best-effort."""
+        announce = guild.get_channel(state.get("announce_channel_id") or 0)
+        if announce is None or channel is None:
+            return
+        try:
+            msg = await announce.send(f"<@{player_id}> {what} — join <#{channel.id}>.")
+            state.setdefault("announce_message_ids", set()).add(msg.id)
+        except discord.HTTPException:
+            logging.getLogger("ntf").warning("couldn't tell %s to join %s", player_id, channel.id)
 
     # -------------------------------------------------------------- end of session
     async def _gather_in_end_vc(self, guild, categories) -> int:

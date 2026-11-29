@@ -35,11 +35,17 @@ async def main():
     vc2 = {t["voice_channel_id"] for t in st2["teams"].values()}
     assert len(vc1) == 2 and len(vc2) == 2 and not (vc1 & vc2)
     assert st1["bench_channel_id"] != st2["bench_channel_id"]
-    # each player is in their own session's team call
+    # nobody is dragged (29 Nov 2026): each player is tagged next to their
+    # own session's team call, and is let into that call
     for st in (st1, st2):
+        announce = g.get_channel(st["announce_channel_id"])
+        calls = [m.content for m in announce.messages if (m.content or "").startswith("**Join your team's call:**")]
         for t in st["teams"].values():
+            line = next(l for c in calls for l in c.splitlines() if l.startswith(f"🔊 <#{t['voice_channel_id']}>"))
             for pid in t["on_field"]:
-                assert g.get_member(pid).voice.channel.id == t["voice_channel_id"]
+                assert f"<@{pid}>" in line
+                assert g.get_member(pid).voice is None or g.get_member(pid).voice.channel.id != t["voice_channel_id"]
+                assert g.get_channel(t["voice_channel_id"]).overwrites[g.get_member(pid)].connect
 
     # a result in game 1 doesn't touch game 2
     slot = st1["slots"][0]

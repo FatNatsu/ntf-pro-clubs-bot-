@@ -173,6 +173,13 @@ ADMIN_LOG_CHANNEL_NAME = "🔒 admin-log"            # permanent, created once v
 SEASON_ARCHIVE_CHANNEL_NAME = "🏅 season-archive"  # permanent, created once via /ntf_setup - top 5 snapshot whenever a season resets
 QUEUE_CHANNEL_NAME = "🎮 ntf-queue"                # permanent, created once via /ntf_setup
 
+# Whether the bot drags players between voice channels when a session starts,
+# a sub comes on, or someone is transferred. Off (Founder, 29 Nov 2026): being
+# moved knocks console players about, so everyone joins their own team's call
+# from the link in the start message. The team calls still only let in the
+# right players. (The end-of-session move is separate: /end_vc, empty = off.)
+MOVE_PLAYERS_IN_VOICE = False
+
 # How long the final standings stay visible in the match channels before the
 # session's voice channels (including session-control) are torn down.
 SESSION_CLOSE_DELAY_SECONDS = 60

@@ -113,9 +113,12 @@ can post this panel; any player can then ready up from it.
    highest-MMR remaining players if you don't have enough whitelisted
    captains queued). Everyone else is placed strongest first, each onto
    whichever team currently has the lowest total (hidden) MMR, so total team
-   strength is as even as possible, and players are dragged straight into
-   their team's VC. **Discord can only move people already in some voice
-   channel** — get players into voice before the queue pops.
+   strength is as even as possible. **Nobody is dragged between calls**
+   (it knocks console players about): the bot posts each team's call link
+   with its players tagged, and everyone taps it and joins. Subs and
+   transferred players get their own ping with the call to join. Only
+   rostered players can get into a team's call. (To turn dragging back on,
+   set `MOVE_PLAYERS_IN_VOICE = True` in `config.py`.)
 7. In each game's **captains channel**, a round starts with a
    **`━━━ ROUND N ━━━`** divider, then that fixture's panel: **▶️ Match
    Live** at kick-off, then two big red buttons to report the winner.
