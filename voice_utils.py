@@ -15,12 +15,25 @@ async def create_named_category(guild: discord.Guild, name: str):
     return await guild.create_category(name=name[:100])
 
 
-async def create_team_voice_channel(guild, category, club_name, member_ids, captain_ids, user_limit, channel_name=None):
+def _ghost_overwrites(guild, ghost_ids, overwrites):
+    """Ghosts get the same free-roaming Move Members access every captain has
+    on the team calls and the Bench (voice mobility only - no say over rosters
+    or results). Added last, so a ghost who is also playing keeps it."""
+    for uid in ghost_ids:
+        member = guild.get_member(uid)
+        if member:
+            overwrites[member] = discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True)
+
+
+async def create_team_voice_channel(guild, category, club_name, member_ids, captain_ids, user_limit, channel_name=None,
+                                    ghost_ids=(), position=None):
     """Locked to user_limit (the mode's team cap). Regular members can connect but are still subject
     to that cap like anyone else. Captains get Move Members too, not just
     Connect - Discord's own voice channel user-limit specifically exempts
     anyone with Move Members on that channel, so this is what actually lets
-    a captain join a "full" VC (their own team's or any other team's)."""
+    a captain join a "full" VC (their own team's or any other team's).
+    Everything is set in the one create call (no follow-up permission edits),
+    and `position` puts it in place inside its game's category straight away."""
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(view_channel=True, connect=False),
         guild.me: discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True, mute_members=True),
@@ -33,28 +46,40 @@ async def create_team_voice_channel(guild, category, club_name, member_ids, capt
         member = guild.get_member(uid)
         if member:
             overwrites[member] = discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True)
+    _ghost_overwrites(guild, ghost_ids, overwrites)
 
+    extra = {} if position is None else {"position": position}
     channel = await guild.create_voice_channel(
         name=channel_name or club_name,
         category=category,
         user_limit=user_limit,
         overwrites=overwrites,
+        **extra,
     )
     return channel
 
 
-async def create_bench_channel(guild, category, captain_ids):
+async def create_bench_channel(guild, category, captain_ids, ghost_ids=(), locked_ids=(), hidden=False):
     """Bench: visible + joinable by anyone in the session, with NO player
     cap at all (user_limit=0 is Discord's "unlimited"). Captains additionally
-    get Move Members so they can always get in and drag people around."""
+    get Move Members so they can always get in and drag people around.
+    locked_ids: players already seated on a team - they can see the Bench but
+    not sit in it (so another team's sub request can't poach them). This
+    applies to captains too, exactly as before. hidden: every team starts
+    full, so the Bench starts hidden (see SessionCog._sync_bench_visibility)."""
     overwrites = {
-        guild.default_role: discord.PermissionOverwrite(view_channel=True, connect=True),
+        guild.default_role: discord.PermissionOverwrite(view_channel=not hidden, connect=not hidden),
         guild.me: discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True, mute_members=True),
     }
     for uid in captain_ids:
         member = guild.get_member(uid)
         if member:
             overwrites[member] = discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True)
+    _ghost_overwrites(guild, ghost_ids, overwrites)
+    for uid in locked_ids:
+        member = guild.get_member(uid)
+        if member:
+            overwrites[member] = discord.PermissionOverwrite(view_channel=True, connect=False)
     channel = await guild.create_voice_channel(
         name=config.BENCH_CHANNEL_NAME,
         category=category,
@@ -74,14 +99,19 @@ async def create_read_only_text_channel(guild, category, name):
     return await guild.create_text_channel(name=name, category=category, overwrites=overwrites)
 
 
-async def create_private_text_channel(guild, category, name):
+async def create_private_text_channel(guild, category, name, member_ids=()):
     """Hidden from everyone but the bot (and admins, who see every channel).
     Used for a game's captains channel - the two captains playing that game
-    are let in round by round (see SessionCog._sync_captains_access)."""
+    are let in round by round (see SessionCog._sync_captains_access); the
+    first round's two can be let in by the create call itself (member_ids)."""
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(view_channel=False, send_messages=False),
         guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True),
     }
+    for uid in member_ids:
+        member = guild.get_member(uid)
+        if member:
+            overwrites[member] = discord.PermissionOverwrite(view_channel=True, send_messages=True)
     return await guild.create_text_channel(name=name, category=category, overwrites=overwrites)
 
 

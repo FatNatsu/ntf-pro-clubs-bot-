@@ -1466,6 +1466,8 @@ class SessionCog(commands.Cog):
                     await voice_utils.teardown_session_category(guild, category)
                 db.end_session(session_id)
             await self._delete_quietly(setup.get("setup_msg"))
+            for message in setup.get("call_messages", ()):  # their calls are gone
+                await self._delete_quietly(message)
         except Exception:
             logging.getLogger("ntf").exception("cleaning up failed session %s also failed", session_id)
 
@@ -1527,9 +1529,48 @@ class SessionCog(commands.Cog):
                 setup_msg = None
         setup["setup_msg"] = setup_msg
 
-        # Created one after another so they sit in this order in the server.
+        # Teams and fixtures are worked out before any channel exists (no
+        # Discord calls), so every channel can be created already in its
+        # final place with its final permissions: no follow-up moves,
+        # renames or permission edits, which is most of what used to make a
+        # session slow to start.
+        db_team_ids = []
+        for i, built_team in enumerate(built):
+            team_id = db.create_team(session_id, club_names[i], captain_id=built_team["captain"]["discord_id"])
+            db_team_ids.append(team_id)
+            built_team["_team_id"] = team_id  # stash for the bench pass below
+        club_of = dict(zip(db_team_ids, club_names))
+        captain_of = {t["_team_id"]: t["captain"]["discord_id"] for t in built}
+        # Rivals gets a genuine best-of-two - a single match wouldn't be much
+        # of a "session" between just two teams. League stays a single
+        # round robin (each team already plays 3 games there). Saved to the
+        # database once the channels exist, at the same point as always.
+        rounds = team_balance.generate_round_robin(db_team_ids, double_round=(mode == "rivals"))
+
+        # Round 1's n-th fixture is played in the n-th game category (the
+        # same rule _post_round uses), so each game category is created with
+        # its final "A vs B" name and the two teams' calls are created inside
+        # it, A's first.
         num_slots = max(1, num_teams // 2)
+        round_one = rounds[0] if rounds else []
+        slot_fixture = {}  # slot index -> (team_a_id, team_b_id)
+        for n, (team_a_id, team_b_id) in enumerate(round_one, start=1):
+            slot_fixture.setdefault(min(n, num_slots) - 1, (team_a_id, team_b_id))
+        placement = {}  # team_id -> (slot index, position)
+        for slot_index, pair in slot_fixture.items():
+            for order, team_id in enumerate(pair):
+                placement[team_id] = (slot_index, order)
+
+        # Created one after another so they sit in this order in the server.
         prefix = f"{config.SESSION_CATEGORY_PREFIX} #{_num(session_id)}"
+
+        def slot_category_name(slot_index):
+            pair = slot_fixture.get(slot_index)
+            name = f"{prefix} · {config.MATCH_CATEGORY_LABEL} {slot_index + 1}"
+            if pair:
+                name += f" · {club_of[pair[0]]} vs {club_of[pair[1]]}"
+            return name[:100]
+
         # Each category is saved the moment it exists: if setup fails or the bot
         # restarts part-way, the clean-up (or restart recovery) can find and
         # remove everything this session made.
@@ -1541,62 +1582,76 @@ class SessionCog(commands.Cog):
             guild, f"{prefix} · {config.BENCH_CATEGORY_LABEL} ({mode.upper()})"
         ))
         slot_categories = []
-        for n in range(1, num_slots + 1):
+        for slot_index in range(num_slots):
             slot_categories.append(remember(
-                await voice_utils.create_named_category(guild, f"{prefix} · {config.MATCH_CATEGORY_LABEL} {n}")
+                await voice_utils.create_named_category(guild, slot_category_name(slot_index))
             ))
 
-        # All the channels this session needs are independent of each other
-        # (different channels, no shared state) - create them all at once
-        # instead of one-by-one, so the wall-clock time is roughly "however
-        # long the single slowest channel creation takes" rather than the
-        # sum of every one of them in sequence. This is the single biggest
-        # lever on how long a session takes to actually spin up.
-        team_channel_tasks = [
-            voice_utils.create_team_voice_channel(
-                guild, category, club_names[i], [m["discord_id"] for m in built_team["members"]], captain_ids,
+        # Ghosts get the same free-roaming Move Members access every captain
+        # has across every team VC and Bench - NEVER session-control, since
+        # they have zero roster or match-reporting authority, purely voice
+        # mobility. Given to every ghost in the server, playing or not.
+        ghost_ids = [ghost["discord_id"] for ghost in db.get_ghosts(guild.id)]
+        # Once someone is seated on a team's roster, they can no longer
+        # voluntarily sit in Bench and get poached by another team's sub
+        # request - they're locked out of Bench specifically. This does NOT
+        # apply to genuine bench-only overflow players, who are meant to be there.
+        seated_ids = [m["discord_id"] for t in built for m in t["members"]]
+        # a full pop can start with every team already at its cap (Rivals at
+        # 22): the Bench has nothing to do then, so it starts hidden
+        all_full = bool(built) and all(len(t["members"]) >= config.team_cap(mode) for t in built)
+
+        def team_call(i, built_team):
+            team_id = built_team["_team_id"]
+            slot_index, order = placement.get(team_id, (None, None))
+            return voice_utils.create_team_voice_channel(
+                guild, slot_categories[slot_index] if slot_index is not None else category,
+                club_names[i], [m["discord_id"] for m in built_team["members"]], captain_ids,
                 user_limit=config.team_cap(mode),
                 channel_name=(
                     f"{club_names[i]} - {config.TEAM_FULL_SUFFIX}"[:100]
                     if len(built_team["members"]) >= config.team_cap(mode) else None
                 ),
+                ghost_ids=ghost_ids, position=order,
             )
-            for i, built_team in enumerate(built)
-        ]
-        bench_channel_task = voice_utils.create_bench_channel(guild, category, captain_ids)
-        sub_queue_channel_task = voice_utils.create_read_only_text_channel(
-            guild, category, config.SUB_QUEUE_CHANNEL_NAME
-        )
-        channel_results = await asyncio.gather(*team_channel_tasks, bench_channel_task, sub_queue_channel_task)
-        team_channels = channel_results[:num_teams]
-        bench_channel = channel_results[num_teams]
-        sub_queue_channel = channel_results[num_teams + 1]
 
         # Each game's two text channels, public one first so it sits on top.
-        # The team voice channels start in the Bench category and are moved
-        # under their game by _post_round (the same step that re-sorts them
-        # when League opponents change each round).
-        async def make_game_channels(n, slot_category):
-            # public first so it sits on top inside this game's category
+        # Round 1's two captains are let into the captains channel by the
+        # create call itself.
+        async def make_game_channels(slot_index, slot_category):
+            n = slot_index + 1
             public = await voice_utils.create_read_only_text_channel(
                 guild, slot_category, config.MATCH_PUBLIC_CHANNEL_NAME.format(n=n)
             )
             captains = await voice_utils.create_private_text_channel(
-                guild, slot_category, config.MATCH_CAPTAINS_CHANNEL_NAME.format(n=n)
+                guild, slot_category, config.MATCH_CAPTAINS_CHANNEL_NAME.format(n=n),
+                member_ids=[captain_of[t] for t in slot_fixture.get(slot_index, ())],
             )
             return public, captains
 
-        # both games' channels are built at the same time
-        game_channels = await asyncio.gather(
-            *(make_game_channels(n, c) for n, c in enumerate(slot_categories, start=1))
+        # All the channels this session needs are independent of each other
+        # (different channels, no shared state) - create them all at once
+        # instead of one-by-one, so the wall-clock time is roughly "however
+        # long the single slowest channel creation takes" rather than the
+        # sum of every one of them in sequence.
+        channel_results = await asyncio.gather(
+            *(team_call(i, built_team) for i, built_team in enumerate(built)),
+            voice_utils.create_bench_channel(
+                guild, category, captain_ids, ghost_ids=ghost_ids, locked_ids=seated_ids, hidden=all_full
+            ),
+            voice_utils.create_read_only_text_channel(guild, category, config.SUB_QUEUE_CHANNEL_NAME),
+            *(make_game_channels(i, c) for i, c in enumerate(slot_categories)),
         )
+        team_channels = channel_results[:num_teams]
+        bench_channel = channel_results[num_teams]
+        sub_queue_channel = channel_results[num_teams + 1]
+        game_channels = channel_results[num_teams + 2:]
         channels_done = time.monotonic()
         slots = []
-        for (n, slot_category), (public_channel, captains_channel) in zip(
-            enumerate(slot_categories, start=1), game_channels
-        ):
+        for slot_index, (slot_category, (public_channel, captains_channel)) in enumerate(zip(slot_categories, game_channels)):
+            pair = slot_fixture.get(slot_index, ())
             slots.append({
-                "n": n,
+                "n": slot_index + 1,
                 "category_id": slot_category.id,
                 "public_channel_id": public_channel.id,
                 "captains_channel_id": captains_channel.id,
@@ -1606,55 +1661,29 @@ class SessionCog(commands.Cog):
                 "public_message": None,    # rosters + Watch buttons
                 "panel": None,             # {"message", "view"} - this game's captain panel
                 "sub_queue_message": None, # this game's copy of the live Sub Queue
-                "captain_access": set(),   # member ids currently let into the captains channel
+                # member ids currently let into the captains channel (round 1's
+                # were let in when it was created)
+                "captain_access": {captain_of[t] for t in pair if guild.get_member(captain_of[t])},
+                # the round-1 teams whose calls were created in place here, so
+                # round 1 doesn't move them again
+                "placed_teams": tuple(pair) or None,
             })
 
-        # Ghosts get the same free-roaming Move Members access every captain
-        # has across every team VC and Bench - NEVER session-control, since
-        # they have zero roster or match-reporting authority, purely voice
-        # mobility. Applied fresh for every session regardless of whether a
-        # given ghost is even playing in it - they're not part of the draft
-        # pool and this never touches on_field/team rosters at all.
-        ghost_tasks = []
-        for ghost in db.get_ghosts(guild.id):
-            ghost_member = guild.get_member(ghost["discord_id"])
-            if not ghost_member:
-                continue
-            for channel in list(team_channels) + [bench_channel]:
-                ghost_tasks.append(channel.set_permissions(ghost_member, view_channel=True, connect=True, move_members=True))
-        if ghost_tasks:
-            for result in await asyncio.gather(*ghost_tasks, return_exceptions=True):
-                if isinstance(result, Exception):
-                    logging.getLogger("ntf").warning("ghost access failed in session %s: %s", session_id, result)
-
         teams_state = {}
-        db_team_ids = []
-        failed_moves = []  # (discord_id, intended_club_or_bench, reason) - reported to players after seating
-        move_tasks = []
-        move_task_meta = []  # (pid, club_name) in the same order as move_tasks, so results line back up
         for i, built_team in enumerate(built):
             club_name = club_names[i]
-            captain = built_team["captain"]
+            team_id = built_team["_team_id"]
             member_ids = [m["discord_id"] for m in built_team["members"]]
             channel = team_channels[i]
-
-            team_id = db.create_team(session_id, club_name, captain_id=captain["discord_id"])
-            db_team_ids.append(team_id)
-
             # channel is always created at the mode's full team cap, even
             # if we're only seating `initial_team_size` right now - that way
             # subs pulled in later from the bench have somewhere to go.
             db.set_team_voice_channel(team_id, channel.id)
-
             for pid in member_ids:
                 db.add_team_member(team_id, pid, role="player")
-                if platforms.get(pid) in config.DRAG_PLATFORMS:
-                    move_tasks.append(voice_utils.move_member_to_channel(guild, pid, channel))
-                    move_task_meta.append((pid, club_name))
-
             teams_state[team_id] = {
                 "club_name": club_name,
-                "captain_id": captain["discord_id"],
+                "captain_id": built_team["captain"]["discord_id"],
                 "voice_channel_id": channel.id,
                 "on_field": set(member_ids),
                 # the voice channel name the bot last set, so it only renames on a real change
@@ -1663,57 +1692,66 @@ class SessionCog(commands.Cog):
                     if len(member_ids) >= config.team_cap(mode) else club_name
                 ),
             }
-            built_team["_team_id"] = team_id  # stash for the bench pass below
+        # anyone drafted beyond initial_team_size (only happens if actual_count
+        # isn't evenly divisible by num_teams) starts the session on the bench
+        bench_ids = []
+        for built_team in built:
+            for bench_player in built_team["bench"]:
+                db.add_team_member(built_team["_team_id"], bench_player["discord_id"], role="sub")
+                bench_ids.append(bench_player["discord_id"])
 
-        # Moving every player into their team's VC is likewise independent
-        # per-player - one slow or rate-limited move no longer holds up
-        # every move behind it in line.
-        if move_tasks:
-            move_results = await asyncio.gather(*move_tasks)
-            for (pid, club_name), (moved, reason) in zip(move_task_meta, move_results):
-                if not moved:
-                    failed_moves.append((pid, club_name, reason))
+        # Console players are never dragged, so they get their call link (with
+        # a ping) the moment the calls exist - before the PC moves, captain
+        # panels and the rest. A NEW message, not an edit: only a new message pings.
+        call_messages = []
 
-        # Once someone is seated on a team's roster, they can no longer
-        # voluntarily sit in Bench and get poached by another team's sub
-        # request - lock them out of Bench specifically. This does NOT
-        # apply to genuine bench-only overflow players (handled separately
-        # below), who are meant to be there.
-        bench_lock_tasks = []
+        async def post_call_links(waiting_ids):
+            if not announce_channel:
+                return
+            lines = []
+            for info in teams_state.values():
+                waiting = sorted(pid for pid in info["on_field"] if pid in waiting_ids)
+                if waiting:
+                    lines.append(f"🔊 <#{info['voice_channel_id']}> — " + " ".join(f"<@{pid}>" for pid in waiting))
+            bench_waiting = [pid for pid in bench_ids if pid in waiting_ids]
+            if bench_waiting:
+                lines.append(f"🪑 <#{bench_channel.id}> — " + " ".join(f"<@{pid}>" for pid in bench_waiting))
+            if not lines:
+                return
+            try:
+                call_messages.append(await announce_channel.send("**Join your team's call:**\n" + "\n".join(lines)))
+            except discord.HTTPException:
+                logging.getLogger("ntf").warning("session %s call links failed to post", session_id, exc_info=True)
+            setup["call_messages"] = call_messages
+
+        await post_call_links({pid for pid in platforms if platforms.get(pid) not in config.DRAG_PLATFORMS})
+
+        # Moving every PC player into their call is independent per player -
+        # one slow or rate-limited move doesn't hold up the rest.
+        move_tasks, move_meta = [], []
         for info in teams_state.values():
+            channel = guild.get_channel(info["voice_channel_id"])
             for pid in info["on_field"]:
-                member = guild.get_member(pid)
-                if member:
-                    bench_lock_tasks.append(voice_utils.allow_member_in_channel(bench_channel, member, connect=False))
-        if bench_lock_tasks:
-            await asyncio.gather(*bench_lock_tasks)
+                if platforms.get(pid) in config.DRAG_PLATFORMS:
+                    move_tasks.append(voice_utils.move_member_to_channel(guild, pid, channel))
+                    move_meta.append(pid)
+        for pid in bench_ids:
+            if platforms.get(pid) in config.DRAG_PLATFORMS:
+                move_tasks.append(voice_utils.move_member_to_channel(guild, pid, bench_channel))
+                move_meta.append(pid)
+        failed_moves = set()
+        if move_tasks:
+            for pid, (moved, _reason) in zip(move_meta, await asyncio.gather(*move_tasks)):
+                if not moved:
+                    failed_moves.add(pid)
+        # PC players who couldn't be moved (Discord can only move someone
+        # already in voice) get their link too
+        await post_call_links(failed_moves)
 
         db.set_session_channels(
             session_id, category_id=category.id, bench_id=bench_channel.id,
             control_id=slots[0]["captains_channel_id"],
         )
-
-        # anyone drafted beyond initial_team_size (only happens if actual_count
-        # isn't evenly divisible by num_teams) starts the session on the bench
-        bench_move_tasks = []
-        bench_move_meta = []
-        for built_team in built:
-            for bench_player in built_team["bench"]:
-                pid = bench_player["discord_id"]
-                db.add_team_member(built_team["_team_id"], pid, role="sub")
-                if platforms.get(pid) in config.DRAG_PLATFORMS:
-                    bench_move_tasks.append(voice_utils.move_member_to_channel(guild, pid, bench_channel))
-                    bench_move_meta.append(pid)
-        if bench_move_tasks:
-            bench_move_results = await asyncio.gather(*bench_move_tasks)
-            for pid, (moved, reason) in zip(bench_move_meta, bench_move_results):
-                if not moved:
-                    failed_moves.append((pid, "Bench", reason))
-
-        # Rivals gets a genuine best-of-two - a single match wouldn't be much
-        # of a "session" between just two teams. League stays a single
-        # round robin (each team already plays 3 games there).
-        rounds = team_balance.generate_round_robin(db_team_ids, double_round=(mode == "rivals"))
         db.create_matches(session_id, rounds)
 
         self.active_sessions[session_id] = {
@@ -1742,11 +1780,17 @@ class SessionCog(commands.Cog):
             "match_rosters": {},  # match_id -> {"team_a": {ids}, "team_b": {ids}} once frozen via Match Live
             "admin_log_channel_id": (db.get_guild_config(guild.id) or {}).get("admin_log_channel_id"),
             "is_test": is_test,
+            "bench_hidden": all_full,  # set when the Bench was created
+            # the game categories already carry round 1's names
+            "rename_applied": {c.id: c.name for c in slot_categories},
+            # remembered so the queue channel clean-up after ANOTHER session
+            # ends never deletes this running session's announcements (NTF-007)
+            "announce_message_ids": {m.id for m in call_messages},
         }
 
         session_state = self.active_sessions[session_id]
         db.set_session_categories(session_id, session_state["category_ids"])
-        # a full pop can start with every team already at its cap (Rivals at 22)
+        # derived from the rosters, so this only does anything if they changed
         await self._sync_bench_visibility(guild, session_state)
 
         # Live Sub Queue, public copy: whose turn it is + the Bench in
@@ -1783,24 +1827,6 @@ class SessionCog(commands.Cog):
                 if started_msg is None:
                     started_msg = await announce_channel.send(started_text)
                 announced.add(started_msg.id)
-                # Everyone who wasn't moved - console players (never dragged)
-                # and PC players who weren't in voice yet (Discord can only
-                # move someone already connected) - gets their call link with
-                # a ping. A NEW message, not an edit: only a new message pings.
-                not_moved = {pid for pid, _dest, _reason in failed_moves} | {
-                    pid for pid in platforms if platforms.get(pid) not in config.DRAG_PLATFORMS
-                }
-                call_lines = []
-                for info in teams_state.values():
-                    waiting = sorted(pid for pid in info["on_field"] if pid in not_moved)
-                    if waiting:
-                        call_lines.append(f"🔊 <#{info['voice_channel_id']}> — " + " ".join(f"<@{pid}>" for pid in waiting))
-                bench_waiting = [b["discord_id"] for t in built for b in t["bench"] if b["discord_id"] in not_moved]
-                if bench_waiting:
-                    call_lines.append(f"🪑 <#{bench_channel.id}> — " + " ".join(f"<@{pid}>" for pid in bench_waiting))
-                if call_lines:
-                    calls_msg = await announce_channel.send("**Join your team's call:**\n" + "\n".join(call_lines))
-                    announced.add(calls_msg.id)
             except discord.HTTPException:
                 logging.getLogger("ntf").warning("session %s start announcement failed", session_id, exc_info=True)
 
@@ -2011,7 +2037,8 @@ class SessionCog(commands.Cog):
         slot["round_no"] = round_no
 
         category = guild.get_channel(slot["category_id"])
-        if category:
+        placed = slot.pop("placed_teams", None) == (team_a_id, team_b_id)
+        if category and not placed:  # round 1's calls were created right here
             # position is set every time so the two rooms always sit in the
             # same order as the title ("A vs B": A's room first, then B's)
             for order, team_id in enumerate((team_a_id, team_b_id)):
