@@ -93,6 +93,17 @@ git pull
 sudo systemctl restart ntf-bot
 ```
 
+**Or do all of it in one line** (30 Nov 2026):
+
+```
+bash ~/ntf-pro-clubs-bot-/deploy/update.sh
+```
+
+It refuses to run while a session is in progress (add `--force` to update
+anyway), pulls the code, backs up and checks the database, restarts the bot
+and shows the log. If any step before the restart fails, it stops and the bot
+keeps running as it was.
+
 Restarting ends any session in progress (live session state is kept in
 memory), so update between sessions. Reported results, MMR and history are
 in the database and are not affected.
