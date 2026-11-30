@@ -969,6 +969,11 @@ class SessionCog(commands.Cog):
         self.bot = bot
         # session_id -> runtime state (teams, matches progress, channel ids)
         self.active_sessions: dict[int, dict] = {}
+        # Sessions being built right now (queue popped, not registered in
+        # active_sessions yet): their players and club names are reserved, so
+        # nobody readies up again mid-setup and a second session starting at
+        # the same moment can't take the same clubs. One entry per setup.
+        self.pending_setups: dict[object, dict] = {}
         self._recovered = False
 
     @commands.Cog.listener()
@@ -1296,11 +1301,24 @@ class SessionCog(commands.Cog):
             return
         task = state.get("sub_queue_task")
         if task and not task.done():
-            return  # one's already pending - it will pick this change up too
+            # Still waiting: the pending refresh will pick this change up. But
+            # if it's already part-way through updating the messages, it built
+            # its picture before this change - so ask it to go round once more.
+            if state.get("sub_queue_refreshing"):
+                state["sub_queue_dirty"] = True
+            return
 
         async def _later():
-            await asyncio.sleep(config.SUB_QUEUE_REFRESH_DELAY)
-            await self._refresh_sub_queue(session_id)
+            while True:
+                await asyncio.sleep(config.SUB_QUEUE_REFRESH_DELAY)
+                state["sub_queue_dirty"] = False
+                state["sub_queue_refreshing"] = True
+                try:
+                    await self._refresh_sub_queue(session_id)
+                finally:
+                    state["sub_queue_refreshing"] = False
+                if not state.get("sub_queue_dirty") or session_id not in self.active_sessions:
+                    return
 
         state["sub_queue_task"] = asyncio.create_task(_later())
 
@@ -1401,6 +1419,57 @@ class SessionCog(commands.Cog):
         return players
 
     async def start_session(self, guild: discord.Guild, mode: str, players: list, announce_channel_id: int, is_test: bool = False):
+        """Builds a session from a popped queue. Players and club names are
+        reserved for the whole build. If anything fails part-way, everything
+        made so far is removed and the session is closed before the error is
+        passed on (the queue then puts everyone back) - so a failed start
+        never leaves channels or a half-registered session behind."""
+        token = object()
+        setup = {
+            "guild_id": guild.id,
+            "player_ids": {p["discord_id"] for p in players},
+            "club_names": set(),    # filled in as soon as they're picked, before the first await
+            "session_id": None,
+            "category_ids": [],     # every category made so far, saved to the database as it's made
+            "setup_msg": None,
+        }
+        self.pending_setups[token] = setup
+        try:
+            return await self._build_session(guild, mode, players, announce_channel_id, is_test, setup)
+        except Exception:
+            logging.getLogger("ntf").exception("session setup failed in guild %s; cleaning up", guild.id)
+            await self._abandon_setup(guild, setup)
+            raise
+        finally:
+            self.pending_setups.pop(token, None)
+
+    async def _abandon_setup(self, guild, setup):
+        """Undoes a session start that failed part-way: moves anyone already in
+        its calls to the end VC (if one is set), deletes every category it made
+        (and the channels in them), closes the session in the database and
+        removes the "setting up" message. Results can't exist yet, so there's
+        nothing to undo in the stats. Never raises."""
+        session_id = setup.get("session_id")
+        try:
+            if session_id is not None:
+                state = self.active_sessions.pop(session_id, None)
+                if state:
+                    task = state.get("sub_queue_task")
+                    if task and not task.done():
+                        task.cancel()
+                categories = [c for c in (guild.get_channel(cid) for cid in setup["category_ids"]) if c is not None]
+                try:
+                    await self._gather_in_end_vc(guild, categories)
+                except Exception:
+                    logging.getLogger("ntf").warning("couldn't gather players before removing failed session %s", session_id, exc_info=True)
+                for category in categories:
+                    await voice_utils.teardown_session_category(guild, category)
+                db.end_session(session_id)
+            await self._delete_quietly(setup.get("setup_msg"))
+        except Exception:
+            logging.getLogger("ntf").exception("cleaning up failed session %s also failed", session_id)
+
+    async def _build_session(self, guild: discord.Guild, mode: str, players: list, announce_channel_id: int, is_test: bool, setup: dict):
         num_teams = config.MODE_TEAMS[mode]
         actual_count = len(players)
         target_cap = config.QUEUE_CAP[mode]
@@ -1424,13 +1493,18 @@ class SessionCog(commands.Cog):
         in_use = {
             info["club_name"] for st in self.active_sessions.values() if st["guild_id"] == guild.id
             for info in st["teams"].values()
+        } | {
+            name for other in self.pending_setups.values()
+            if other is not setup and other["guild_id"] == guild.id for name in other["club_names"]
         }
         all_clubs = db.list_clubs(guild.id)
         free_clubs = [c for c in all_clubs if c not in in_use]
         club_names = team_balance.pick_random_club_names(free_clubs if len(free_clubs) >= num_teams else all_clubs, num_teams)
+        setup["club_names"] = set(club_names)  # reserved before the first await
         captain_ids = [t["captain"]["discord_id"] for t in built]
 
         session_id = db.create_session(guild.id, mode)
+        setup["session_id"] = session_id
         # PC or Console, as each player picked when readying up: only the
         # platforms in config.DRAG_PLATFORMS are ever dragged between calls
         platforms = {p["discord_id"]: p.get("platform") for p in players}
@@ -1451,18 +1525,26 @@ class SessionCog(commands.Cog):
                 )
             except discord.HTTPException:
                 setup_msg = None
+        setup["setup_msg"] = setup_msg
 
         # Created one after another so they sit in this order in the server.
         num_slots = max(1, num_teams // 2)
         prefix = f"{config.SESSION_CATEGORY_PREFIX} #{_num(session_id)}"
-        category = await voice_utils.create_named_category(
+        # Each category is saved the moment it exists: if setup fails or the bot
+        # restarts part-way, the clean-up (or restart recovery) can find and
+        # remove everything this session made.
+        def remember(made):
+            setup["category_ids"].append(made.id)
+            db.set_session_categories(session_id, setup["category_ids"])
+            return made
+        category = remember(await voice_utils.create_named_category(
             guild, f"{prefix} · {config.BENCH_CATEGORY_LABEL} ({mode.upper()})"
-        )
+        ))
         slot_categories = []
         for n in range(1, num_slots + 1):
-            slot_categories.append(
+            slot_categories.append(remember(
                 await voice_utils.create_named_category(guild, f"{prefix} · {config.MATCH_CATEGORY_LABEL} {n}")
-            )
+            ))
 
         # All the channels this session needs are independent of each other
         # (different channels, no shared state) - create them all at once
@@ -1835,22 +1917,46 @@ class SessionCog(commands.Cog):
         if not channel:
             return
         wanted = {state["teams"][t]["captain_id"] for t in slot["team_ids"]} - {None}
-        have = slot["captain_access"]
+        have = set(slot["captain_access"])
+
+        async def attempt(change):
+            # one quick retry: most Discord failures here are a passing blip
+            for tries_left in (1, 0):
+                try:
+                    await change()
+                    return True
+                except discord.HTTPException:
+                    if tries_left:
+                        await asyncio.sleep(0.5)
+            return False
+
+        failed_grants = []
         for uid in wanted - have:
             member = guild.get_member(uid)
-            if member:
-                try:
-                    await channel.set_permissions(member, view_channel=True, send_messages=True)
-                except discord.HTTPException:
-                    pass
+            if member is None:
+                continue
+            if await attempt(lambda m=member: channel.set_permissions(m, view_channel=True, send_messages=True)):
+                have.add(uid)
+            else:
+                failed_grants.append(uid)
         for uid in have - wanted:
             member = guild.get_member(uid)
-            if member:
-                try:
-                    await channel.set_permissions(member, overwrite=None)
-                except discord.HTTPException:
-                    pass
-        slot["captain_access"] = set(wanted)
+            if member is None or await attempt(lambda m=member: channel.set_permissions(m, overwrite=None)):
+                have.discard(uid)
+            # a failed removal stays recorded, so the next sync tries again
+        # Only what actually went through is recorded - a captain whose access
+        # failed is tried again on the next sync instead of being forgotten.
+        slot["captain_access"] = have
+        if failed_grants:
+            logging.getLogger("ntf").warning(
+                "captains %s couldn't be let into %s (session game %s)", failed_grants, channel.id, slot.get("n")
+            )
+            await alerts.notify_admins(
+                guild,
+                f"⚠️ Couldn't let {' '.join(f'<@{uid}>' for uid in failed_grants)} into the captains channel "
+                f"{channel.mention} for game {slot.get('n')}. The bot will try again at the next round or captain "
+                f"change; until then an admin can report for them or give access by hand.",
+            )
 
     def _schedule_rename(self, guild, state, channel_id, name):
         """Renames a channel or category in the background. Discord only

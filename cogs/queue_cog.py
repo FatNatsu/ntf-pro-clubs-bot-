@@ -147,8 +147,9 @@ class QueueCog(commands.Cog):
         })
 
     def _rostered_session(self, guild_id: int, user_id: int):
-        """The id of a running session this player is on a team in, or None.
-        Bench players and spectators aren't rostered, so they're never blocked."""
+        """The id of a running session this player is on a team in (or one
+        still being set up for them - 0 if it has no id yet), or None. Bench
+        players and spectators aren't rostered, so they're never blocked."""
         session_cog = self.bot.get_cog("SessionCog")
         if not session_cog:
             return None
@@ -157,6 +158,11 @@ class QueueCog(commands.Cog):
                 continue
             if any(user_id in info["on_field"] for info in s["teams"].values()):
                 return session_id
+        # a session still being built (its queue popped a moment ago) holds its
+        # players too, so nobody can ready up again during the setup seconds
+        for setup in getattr(session_cog, "pending_setups", {}).values():
+            if setup.get("guild_id") == guild_id and user_id in setup.get("player_ids", ()):
+                return setup.get("session_id") or 0
         return None
 
     def _cancel_countdown(self, state: dict):
@@ -365,28 +371,44 @@ class QueueCog(commands.Cog):
         return embed
 
     async def _refresh_ready_message(self, guild: discord.Guild, mode: str, note: str = None):
+        """Shows the queue's current state on its ready-check message. Only one
+        refresh per queue runs at a time (several people readying up at the
+        same moment would otherwise each post their own ready-check), and a new
+        message is only posted when there isn't one or it has been deleted - a
+        passing Discord error leaves the existing message for the next refresh
+        to fix, instead of posting a duplicate."""
         state = self._mode_state(guild.id, mode)
-        embed = self._build_ready_embed(mode, state, note)
-        banner = f"ready_check_{mode}"
-        channel_id = self._resolve_panel_channel_id(guild.id)
-        channel = guild.get_channel(channel_id) if channel_id else None
-        if channel is None:
-            return
+        lock = state.setdefault("ready_lock", asyncio.Lock())
+        async with lock:
+            # built inside the lock, so whoever goes last shows the latest queue
+            embed = self._build_ready_embed(mode, state, note)
+            banner = f"ready_check_{mode}"
+            channel_id = self._resolve_panel_channel_id(guild.id)
+            channel = guild.get_channel(channel_id) if channel_id else None
+            if channel is None:
+                return
 
-        async def post_new():
-            state["view"] = ReadyMessageView(self, mode, paused=bool(state.get("paused_by")))
-            state["message"] = await channel.send(**ui.send_kwargs(banner, embed), view=state["view"])
+            async def post_new():
+                view = ReadyMessageView(self, mode, paused=bool(state.get("paused_by")))
+                try:
+                    message = await channel.send(**ui.send_kwargs(banner, embed), view=view)
+                except discord.HTTPException:
+                    log.warning("couldn't post the %s ready-check in guild %s", mode, guild.id, exc_info=True)
+                    return  # still no message: the next refresh will try again
+                state["view"], state["message"] = view, message
 
-        if state["message"] is None:
-            await post_new()
-        else:
+            if state["message"] is None:
+                await post_new()
+                return
             view = state.get("view")
             if view:
                 view.set_paused(bool(state.get("paused_by")))
             try:
                 await state["message"].edit(**ui.edit_kwargs(banner, embed), view=view)
+            except discord.NotFound:
+                await post_new()  # someone deleted it - put a fresh one up
             except discord.HTTPException:
-                await post_new()
+                log.warning("couldn't update the %s ready-check in guild %s", mode, guild.id, exc_info=True)
 
     def _reset_mode_state(self, guild_id: int, mode: str):
         """Empties one mode's queue. Leaves the "starting" flag alone - the
