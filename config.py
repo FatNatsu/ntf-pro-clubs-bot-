@@ -33,8 +33,9 @@ GUILD_IDS = [int(g.strip()) for g in _raw_guild_ids.split(",") if g.strip()]
 #               filled when the team's captain (or an admin) explicitly asks,
 #               with the "Request Nth player" button.
 #   force_start how many readied-up players an admin needs to force start
-#               early (3 per team). Whatever number is actually ready is split
-#               evenly, with any remainder starting on the Bench.
+#               early (3 per team). Everyone who is ready gets a team: when
+#               the number doesn't split evenly the teams differ by one
+#               player (14 in League = 4, 4, 3, 3). Nobody starts on the Bench.
 #
 # League: 4 teams, pops at 24 (6 a side), teams sit at 6, a 7th on request.
 # Rivals: 2 teams, pops at 22 (11 a side), subs can be added up to 11.

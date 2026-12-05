@@ -6,8 +6,8 @@ Algorithm:
 1. If there are any NA-whitelisted players, build dedicated NA team(s)
    first - one team's worth of NA players, and if there are more than
    that, a SECOND dedicated NA team too, so more of them actually get to
-   play together rather than sitting out. Only genuine overflow beyond
-   what two teams can hold falls back to the Bench.
+   play together rather than sitting out. Anyone beyond what two teams can
+   hold is drafted onto the other teams like everyone else.
 2. Same clustering, separately, for the girl whitelist - runs on whatever
    is left of the pool after NA teams are built, so someone who happens to
    be on both lists is grouped once (via NA) rather than fought over by
@@ -24,8 +24,11 @@ Algorithm:
    snake pattern in advance. This self-corrects for uneven captain MMR or
    unlucky runs of similar players, and produces a measurably tighter
    balance than a rigid snake order, especially with small team sizes.
-5. Anything beyond the starting team size per team (shouldn't normally happen given the
-   queue caps, but kept for safety) overflows to the bench.
+5. Nobody starts on the Bench. When the players don't split evenly (a
+   Force Start with 14 in League, 7 in Rivals...), the leftover players are
+   seated too, one per team, so teams differ by at most one player
+   (14 in League = 4, 4, 3, 3). The Bench is only ever used if every team
+   is already at the mode's hard cap, which the queue caps don't allow.
 """
 
 import random
@@ -58,20 +61,26 @@ def _cluster_whitelist(pool: list, teams: list, flag_key: str, initial_team_size
         members = [captain] + [p for p in chunk if p is not captain]
         teams.append({"captain": captain, "members": members, "bench": []})
 
-    if overflow and teams:
-        # extremely rare: more flagged players than 2 teams can hold
-        # between them - the rest wait on the Bench rather than a third team
-        teams[0]["bench"].extend(overflow)
+    # more flagged players than 2 teams can hold between them: the rest go
+    # back into the pool and are drafted onto the other teams (nobody starts
+    # on the Bench)
+    pool.extend(overflow)
 
 
-def build_teams(queued_players: list, num_teams: int, initial_team_size: int = None, teammate_counts: dict = None):
+def build_teams(queued_players: list, num_teams: int, initial_team_size: int = None, teammate_counts: dict = None,
+                max_team_size: int = None):
     """
     queued_players: list of dicts {discord_id, display_name, mmr, is_captain, is_na, is_girl}
     initial_team_size: how many starters to seat per team right now (defaults
         to config.STARTING_TEAM_SIZE). Force-started sessions pass a smaller number
         (e.g. 4 for a 16-player league force start) - the team VOICE
         CHANNELS are still created at the mode's full team cap so
-        later subs from the bench can fill the remaining seats.
+        later subs from the bench can fill the remaining seats. When the
+        players don't divide evenly, the leftovers are seated one per team
+        on top of this number rather than benched.
+    max_team_size: the mode's hard cap per team. Leftover players are never
+        seated past it (None = no limit). Only when every team is at this
+        cap does anyone start on the Bench.
     teammate_counts: optional {frozenset({discord_id_a, discord_id_b}): count}
         - how many times each pair has been teammates in a real recorded
         match (see database.get_teammate_pair_counts). When given, a
@@ -129,9 +138,15 @@ def build_teams(queued_players: list, num_teams: int, initial_team_size: int = N
     pool.sort(key=lambda p: -p["mmr"])
 
     for player in pool:
-        eligible = [t for t in teams if len(t["members"]) < initial_team_size]
+        # Every team fills to initial_team_size first. Once they all have,
+        # the leftover players (an uneven Force Start) are seated one more per
+        # team, so sizes never differ by more than one and nobody is benched.
+        seat_limit = max(initial_team_size, min(len(t["members"]) for t in teams) + 1)
+        if max_team_size is not None:
+            seat_limit = min(seat_limit, max_team_size)
+        eligible = [t for t in teams if len(t["members"]) < seat_limit]
         if not eligible:
-            teams[0]["bench"].append(player)  # everyone's full - safety net, shouldn't normally happen
+            teams[0]["bench"].append(player)  # every team is at the hard cap - safety net, shouldn't normally happen
             continue
         eligible.sort(key=lambda t: sum(m["mmr"] for m in t["members"]))
 

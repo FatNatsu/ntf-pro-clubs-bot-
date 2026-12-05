@@ -1488,7 +1488,12 @@ class SessionCog(commands.Cog):
         # seasons, so a fresh season where everyone shows the starting MMR
         # still gets even teams). Copies - the visible numbers stay untouched.
         draft_pool = [{**p, "mmr": db.balance_rating(guild.id, p["discord_id"], mode)} for p in players]
-        built = team_balance.build_teams(draft_pool, num_teams, initial_team_size=initial_team_size, teammate_counts=teammate_counts)
+        # Nobody starts on the Bench: when the players don't split evenly
+        # (an uneven Force Start), the leftovers are seated one per team.
+        built = team_balance.build_teams(
+            draft_pool, num_teams, initial_team_size=initial_team_size, teammate_counts=teammate_counts,
+            max_team_size=config.team_cap(mode),
+        )
         # Two sessions at once (two Rivals games, say) never share a club
         # name: names already in use by a running session in this server are
         # skipped while there are enough others to choose from.
@@ -1692,8 +1697,8 @@ class SessionCog(commands.Cog):
                     if len(member_ids) >= config.team_cap(mode) else club_name
                 ),
             }
-        # anyone drafted beyond initial_team_size (only happens if actual_count
-        # isn't evenly divisible by num_teams) starts the session on the bench
+        # safety net only: build_teams seats everyone (uneven numbers become
+        # uneven teams), so this list is empty unless every team is at the cap
         bench_ids = []
         for built_team in built:
             for bench_player in built_team["bench"]:
