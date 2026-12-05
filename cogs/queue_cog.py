@@ -149,12 +149,17 @@ class QueueCog(commands.Cog):
     def _rostered_session(self, guild_id: int, user_id: int):
         """The id of a running session this player is on a team in (or one
         still being set up for them - 0 if it has no id yet), or None. Bench
-        players and spectators aren't rostered, so they're never blocked."""
+        players and spectators aren't rostered, so they're never blocked.
+        A session whose final standings are in (or that is being closed) no
+        longer holds anyone: its results can't change any more, so its players
+        can ready up again while its channels are still closing."""
         session_cog = self.bot.get_cog("SessionCog")
         if not session_cog:
             return None
         for session_id, s in getattr(session_cog, "active_sessions", {}).items():
             if s.get("guild_id") != guild_id:
+                continue
+            if s.get("finished") or s.get("ending"):
                 continue
             if any(user_id in info["on_field"] for info in s["teams"].values()):
                 return session_id

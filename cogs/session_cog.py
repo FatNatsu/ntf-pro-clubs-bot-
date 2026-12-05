@@ -3246,7 +3246,7 @@ class SessionCog(commands.Cog):
             except Exception:
                 logging.getLogger("ntf").exception("shared 1st after an unplayed decider failed for session %s", session_id)
 
-        # if a captain/admin manually ends early, cancel the pending 60s auto-close
+        # if a captain/admin manually ends early, cancel the pending auto-close
         task = state.get("auto_close_task")
         if task and not task.done() and not natural_completion:
             task.cancel()
@@ -3260,9 +3260,10 @@ class SessionCog(commands.Cog):
         # a server mute is a per-member flag independent of the channel, so
         # deleting the VC doesn't clear it on its own
         premuted = state.get("premuted_spectators", set())
-        for spectator_id in list(state["spectators"].keys()):
-            if spectator_id not in premuted:
-                await voice_utils.set_spectator_mute(guild, spectator_id, False)
+        await asyncio.gather(*(
+            voice_utils.set_spectator_mute(guild, spectator_id, False)
+            for spectator_id in list(state["spectators"].keys()) if spectator_id not in premuted
+        ))
         state["spectators"].clear()
         db.clear_bot_mutes(session_id)
 
@@ -3283,9 +3284,8 @@ class SessionCog(commands.Cog):
         # still read what happened before it disappears.
         categories = [guild.get_channel(c) for c in (state.get("category_ids") or [state["category_id"]])]
         await self._gather_in_end_vc(guild, categories)
-        for category in categories:
-            if category:
-                await voice_utils.teardown_session_category(guild, category)
+        # every category (the Bench and each game) is removed at the same time
+        await asyncio.gather(*(voice_utils.teardown_session_category(guild, c) for c in categories if c))
 
         # admin log: take the controls away, leave the final status behind as part of the record
         admin_panel = state.get("admin_panel")
@@ -3311,10 +3311,10 @@ class SessionCog(commands.Cog):
         db.end_session(session_id)
         self.active_sessions.pop(session_id, None)
 
-        # Natural completion already waited 60s (via _auto_close_after_delay)
+        # Natural completion already waited (via _auto_close_after_delay)
         # BEFORE calling this method, so the grace period has already
         # happened - clean up immediately. A manual/early end hasn't had any
-        # grace period yet, so give it the same 60 seconds here instead,
+        # grace period yet, so give it the same wait here instead,
         # as a background task so this method (and whatever button/command
         # called it) can return right away rather than blocking on the wait.
         delay = 0 if natural_completion else config.SESSION_CLOSE_DELAY_SECONDS

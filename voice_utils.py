@@ -5,6 +5,7 @@ team voice channels, the bench, each game's public and captains-only channels - 
 Split out from the cogs so the Discord-API-shaped code is in one place.
 """
 
+import asyncio
 import discord
 import config
 
@@ -245,11 +246,17 @@ async def allow_member_in_channel(channel: discord.VoiceChannel, member: discord
 
 
 async def teardown_session_category(guild, category: discord.CategoryChannel):
-    for ch in list(category.channels):
+    """Deletes a session category and everything in it. The channels are
+    deleted together rather than one after another (each delete is its own
+    Discord call, and a League session has ten of them), then the emptied
+    category. Never raises."""
+    async def _delete(ch):
         try:
             await ch.delete(reason="Pro Clubs session ended")
         except discord.HTTPException:
             pass
+
+    await asyncio.gather(*(_delete(ch) for ch in list(category.channels)))
     try:
         await category.delete(reason="Pro Clubs session ended")
     except discord.HTTPException:

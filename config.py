@@ -185,8 +185,11 @@ QUEUE_CHANNEL_NAME = "🎮 ntf-queue"                # permanent, created once v
 DRAG_PLATFORMS = {"PC"}
 
 # How long the final standings stay visible in the match channels before the
-# session's voice channels (including session-control) are torn down.
-SESSION_CLOSE_DELAY_SECONDS = 60
+# session's channels are removed (Founder, 5 Dec 2026: 20 seconds, down from
+# 60 - the full table and every score are kept in session-history anyway).
+# Players can ready up for the next session as soon as the standings are in;
+# they don't have to wait for this.
+SESSION_CLOSE_DELAY_SECONDS = 20
 
 # Small flat MMR bonus for every player on the 1st-place team once a session
 # concludes, on top of whatever they already earned from individual match
