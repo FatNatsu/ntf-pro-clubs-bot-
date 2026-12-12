@@ -52,5 +52,36 @@ async def main():
     assert ch.overwrites["everyone"].k["view_channel"] is False
     print("ADMINS SEE CAPTAINS PANEL OK")
 
+    # ---- Manage Server admins get captain-level voice mobility on every call and the Bench
+    for make_vc in (
+        lambda: voice_utils.create_team_voice_channel(g, None, "Club", [], [], 7),
+        lambda: voice_utils.create_bench_channel(g, None, []),
+    ):
+        vc = await make_vc()
+        assert vc.overwrites[mods].k == {"view_channel": True, "connect": True, "move_members": True}
+        assert owner not in vc.overwrites and bots not in vc.overwrites and plain not in vc.overwrites
+    print("ADMIN VOICE MOBILITY OK")
+
+    # ---- cross-session: a player on a team in ANOTHER running session (League and Rivals at
+    # once) who sits in this session's Bench is never offered as a sub and isn't listed as waiting
+    g, cog, sid, st, x = await R.make("league", 16, 54)
+    other_player = 301
+    for uid in (301, 302):
+        if g.get_member(uid) is None:
+            g.add_member(uid)
+    await R.join_bench(g, cog, st, other_player)
+    await R.join_bench(g, cog, st, 302)
+    # a second session in the same server with 301 on a team (only the fields the check reads)
+    cog.active_sessions[999] = {"guild_id": st["guild_id"], "teams": {1: {"on_field": [other_player]}}}
+    assert [m.id for m in cog._bench_waiting(st, g)] == [302], [m.id for m in cog._bench_waiting(st, g)]
+    a = list(st["teams"])[0]
+    assert cog._pick_sub(st, g, a)[0].id == 302
+    del cog.active_sessions[999]
+    # seated players are no longer locked out of the Bench (console can't see locked channels)
+    bench = g.get_channel(st["bench_channel_id"])
+    seated_player = next(p for p in st["teams"][a]["on_field"] if p != st["teams"][a]["captain_id"])
+    assert g.get_member(seated_player) not in bench.overwrites
+    print("CROSS-SESSION NO POACH OK")
+
 
 asyncio.run(main())

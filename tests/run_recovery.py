@@ -75,7 +75,7 @@ async def main():
     assert added
     assert ow(vc(t1), p) is None, "old team's call should be closed to them"
     assert ow(vc(t2), p) == {"view_channel": True, "connect": True}
-    assert ow(bench, p) == {"view_channel": True, "connect": False}
+    assert ow(bench, p) is None, "no Bench lock for seated players since 12 Dec 2026"
     await cog.remove_player_from_roster(g, sid, t2, p.id)
     assert all(ow(vc(t), p) is None for t in st["teams"]) and ow(bench, p) is None
     # captain change: the new one gets captain access everywhere, the old one is a normal player again
@@ -85,7 +85,7 @@ async def main():
     for t in st["teams"]:
         assert ow(vc(t), new_cap) == {"view_channel": True, "connect": True, "move_members": True}
         assert ow(vc(t), old_cap) == ({"view_channel": True, "connect": True} if t == t3 else None)
-    assert ow(bench, old_cap) == {"view_channel": True, "connect": False}
+    assert ow(bench, old_cap) is None  # a normal player again: no Bench lock since 12 Dec 2026
     # nothing is sent when access is already right (saves Discord's rate limit)
     calls = []
     for t in st["teams"]:

@@ -76,8 +76,12 @@ async def main():
     seated = {p for t in st["teams"].values() for p in t["on_field"]}
     # every team full: the Bench is still open (console can't see hidden or locked channels)
     assert not st["bench_hidden"] and bench.overwrites["everyone"].k == {"view_channel": True, "connect": True}
-    for uid in seated:   # seated players (captains and a ghost who's playing too) can't sit in the Bench
-        assert ow(bench, uid) == {"view_channel": True, "connect": False}, (uid, ow(bench, uid))
+    # seated players are no longer locked out of the Bench (12 Dec 2026, console can't see locked
+    # channels): captains and a playing ghost keep their roaming access, everyone else has no overwrite
+    roamers = {t["captain_id"] for t in st["teams"].values()} | set(GHOSTS)
+    for uid in seated:
+        want = {"view_channel": True, "connect": True, "move_members": True} if uid in roamers else None
+        assert ow(bench, uid) == want, (uid, ow(bench, uid))
     for uid in (201, 202):   # spectator ghosts roam freely
         assert ow(bench, uid) == {"view_channel": True, "connect": True, "move_members": True}
     for team in st["teams"].values():

@@ -1132,22 +1132,34 @@ class SessionCog(commands.Cog):
             del state["bench_since"][user_id]
         for m in members:
             self._bench_register(state, m.id)
+        # Anyone already on a team - in THIS session or any other running
+        # session (League and Rivals can run at once) - is never waiting for a
+        # sub, even if they're sitting in this Bench: they're left out of the
+        # public Sub Queue list and can't be pulled (no poaching, 12 Dec 2026).
+        seated = self._seated_anywhere(state["guild_id"])
+        members = [m for m in members if m.id not in seated]
         members.sort(key=lambda m: state["bench_since"][m.id]["seq"])
         return members
 
+    def _seated_anywhere(self, guild_id):
+        """Everyone on a team's roster in any running session in this server."""
+        return {
+            uid
+            for s in self.active_sessions.values() if s.get("guild_id") == guild_id
+            for info in s["teams"].values()
+            for uid in info["on_field"]
+        }
+
     def _sub_candidates(self, state, guild, team_id):
         """Everyone in the Bench who could be pulled onto team_id, longest
-        waiting first. Anyone already seated on ANY team is excluded, even if
-        they're sitting in the Bench: seated players are locked out of it, so
-        the only way in is being dragged by someone with Move Members (an
-        admin or a captain), and that must never let another team pull them
-        as a sub (Founder, 12 Dec 2026: no poaching). Moving a player between
-        teams goes through the captains' move-player button instead. A team
-        that already has NA players sees only the NA players waiting, if
-        there are any, so NA players stay grouped through subs."""
+        waiting first. _bench_waiting already leaves out anyone seated on a
+        team in any running session, even if they're sitting in the Bench
+        (Founder, 12 Dec 2026: no poaching). Moving a player between teams
+        goes through the captains' move-player button instead. A team that
+        already has NA players sees only the NA players waiting, if there
+        are any, so NA players stay grouped through subs."""
         on_team = state["teams"][team_id]["on_field"]
-        seated = set().union(*(info["on_field"] for info in state["teams"].values()))
-        candidates = [m for m in self._bench_waiting(state, guild) if m.id not in seated]
+        candidates = self._bench_waiting(state, guild)
         guild_id = state["guild_id"]
         if candidates and any((db.get_player(guild_id, pid) or {}).get("is_na") for pid in on_team):
             na_only = [m for m in candidates if (db.get_player(guild_id, m.id) or {}).get("is_na")]
@@ -1602,11 +1614,10 @@ class SessionCog(commands.Cog):
         # they have zero roster or match-reporting authority, purely voice
         # mobility. Given to every ghost in the server, playing or not.
         ghost_ids = [ghost["discord_id"] for ghost in db.get_ghosts(guild.id)]
-        # Once someone is seated on a team's roster, they can no longer
-        # voluntarily sit in Bench and get poached by another team's sub
-        # request - they're locked out of Bench specifically. This does NOT
-        # apply to genuine bench-only overflow players, who are meant to be there.
-        seated_ids = [m["discord_id"] for t in built for m in t["members"]]
+        # Players already seated on a team are NOT locked out of the Bench any
+        # more (12 Dec 2026: console Discord hides locked channels). Poaching
+        # is stopped in code instead: _bench_waiting never offers anyone who
+        # is on a team in any running session.
         # The Bench always starts open to everyone, even when a full pop
         # (Rivals at 22) seats every team at its cap: console players can't
         # see hidden or locked channels (Founder, 12 Dec 2026).
@@ -1647,7 +1658,7 @@ class SessionCog(commands.Cog):
         channel_results = await asyncio.gather(
             *(team_call(i, built_team) for i, built_team in enumerate(built)),
             voice_utils.create_bench_channel(
-                guild, category, captain_ids, ghost_ids=ghost_ids, locked_ids=seated_ids
+                guild, category, captain_ids, ghost_ids=ghost_ids
             ),
             voice_utils.create_read_only_text_channel(guild, category, config.SUB_QUEUE_CHANNEL_NAME),
             *(make_game_channels(i, c) for i, c in enumerate(slot_categories)),
@@ -3130,7 +3141,8 @@ class SessionCog(commands.Cog):
         """NTF-019: one place that works out what a member should be able to
         do in this session's voice channels, from who they are right now:
         - a captain (of any team): join and move people in every team call and the Bench;
-        - a player on a team: join their own team's call; locked out of the Bench;
+        - a player on a team: join their own team's call (the Bench is open to
+          everyone since 12 Dec 2026; they just can't be pulled as a sub from it);
         - watching a team (spectator): join that call;
         - anyone else (removed, transferred away): no special access left.
         Admins and ghost-whitelisted members are never touched - their access
@@ -3158,12 +3170,11 @@ class SessionCog(commands.Cog):
             ok = await self._apply_overwrite(channel, member, want) and ok
         bench = guild.get_channel(state["bench_channel_id"])
         if bench is not None:
-            if captain:
-                want = {"view_channel": True, "connect": True, "move_members": True}
-            elif team_of is not None:
-                want = {"view_channel": True, "connect": False}
-            else:
-                want = None
+            # No Bench lock for seated players any more (12 Dec 2026): console
+            # Discord hides locked channels, and _bench_waiting already keeps
+            # anyone on a team from being offered as a sub. This also clears
+            # a lock left by an older version of the bot.
+            want = {"view_channel": True, "connect": True, "move_members": True} if captain else None
             ok = await self._apply_overwrite(bench, member, want) and ok
         return ok
 

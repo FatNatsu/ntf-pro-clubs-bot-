@@ -26,6 +26,25 @@ def _ghost_overwrites(guild, ghost_ids, overwrites):
             overwrites[member] = discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True)
 
 
+def _admin_roles(guild):
+    """Every server role with Manage Server - the same permission the bot's
+    admin commands and the captains' panel accept. Roles with the full
+    Administrator permission already pass every channel lock, and bot-managed
+    roles are left alone."""
+    return [
+        role for role in getattr(guild, "roles", ())
+        if role.permissions.manage_guild and not role.permissions.administrator and not role.managed
+    ]
+
+
+def _admin_voice_overwrites(guild, overwrites):
+    """Manage Server admins get the same voice mobility as captains on every
+    session call and the Bench: see it, join it (even when full), move people
+    (Founder, 12 Dec 2026: admins should be able to do what captains can)."""
+    for role in _admin_roles(guild):
+        overwrites[role] = discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True)
+
+
 async def create_team_voice_channel(guild, category, club_name, member_ids, captain_ids, user_limit, channel_name=None,
                                     ghost_ids=(), position=None):
     """Locked to user_limit (the mode's team cap). Regular members can connect but are still subject
@@ -47,6 +66,7 @@ async def create_team_voice_channel(guild, category, club_name, member_ids, capt
         member = guild.get_member(uid)
         if member:
             overwrites[member] = discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True)
+    _admin_voice_overwrites(guild, overwrites)
     _ghost_overwrites(guild, ghost_ids, overwrites)
 
     extra = {} if position is None else {"position": position}
@@ -61,14 +81,14 @@ async def create_team_voice_channel(guild, category, club_name, member_ids, capt
 
 
 async def create_bench_channel(guild, category, captain_ids, ghost_ids=(), locked_ids=(), hidden=False):
-    """Bench: visible + joinable by anyone in the session, with NO player
-    cap at all (user_limit=0 is Discord's "unlimited"). Captains additionally
-    get Move Members so they can always get in and drag people around.
-    locked_ids: players already seated on a team - they can see the Bench but
-    not sit in it (so another team's sub request can't poach them). This
-    applies to captains too, exactly as before. hidden: kept for older
-    callers only; sessions now always pass False, because console Discord
-    shows neither hidden nor locked channels (Founder, 12 Dec 2026)."""
+    """Bench: visible + joinable by everyone, with NO player cap at all
+    (user_limit=0 is Discord's "unlimited"). Captains, ghosts and Manage
+    Server admins additionally get Move Members so they can drag people.
+    Since 12 Dec 2026 nobody is locked out of it, players already on a team
+    included: console Discord shows neither hidden nor locked channels, and
+    a seated player sitting in the Bench can never be pulled as a sub anyway
+    (SessionCog._bench_waiting leaves anyone on a team in any session out).
+    locked_ids and hidden are kept for older callers only and should be left empty/False."""
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(view_channel=True, connect=not hidden),
         guild.me: discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True, mute_members=True),
@@ -77,6 +97,7 @@ async def create_bench_channel(guild, category, captain_ids, ghost_ids=(), locke
         member = guild.get_member(uid)
         if member:
             overwrites[member] = discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True)
+    _admin_voice_overwrites(guild, overwrites)
     _ghost_overwrites(guild, ghost_ids, overwrites)
     for uid in locked_ids:
         member = guild.get_member(uid)
@@ -116,9 +137,8 @@ async def create_private_text_channel(guild, category, name, member_ids=()):
         guild.default_role: discord.PermissionOverwrite(view_channel=False, send_messages=False),
         guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True),
     }
-    for role in guild.roles:
-        if role.permissions.manage_guild and not role.permissions.administrator and not role.managed:
-            overwrites[role] = discord.PermissionOverwrite(view_channel=True, send_messages=True)
+    for role in _admin_roles(guild):
+        overwrites[role] = discord.PermissionOverwrite(view_channel=True, send_messages=True)
     for uid in member_ids:
         member = guild.get_member(uid)
         if member:

@@ -169,8 +169,10 @@ can post this panel; any player can then ready up from it.
      keep their place in the sub queue until a spot opens. (It used to be
      hidden, then locked, while every team was full; console Discord shows
      neither hidden nor locked channels, so since 12 Dec 2026 it's always
-     open.) Players already on a team can't sit in it, and are never offered
-     as a sub even if someone drags them in.
+     open.) Players already on a team can sit in it too (console hides locked
+     channels), but anyone on a team in any running session is never listed
+     in the Sub Queue and never offered as a sub. Team calls stay locked to
+     their team, captains, spectators and admins (Founder's choice, 12 Dec 2026).
    - A team channel's user limit is the cap **plus** one for every spectator
      watching it and every admin sitting in it who isn't on the team (11
      becomes 13 with two extra), and drops back when they leave.
