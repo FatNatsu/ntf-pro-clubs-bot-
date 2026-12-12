@@ -218,7 +218,7 @@ async def rivals():
     slot = st["slots"][0]; teams = list(st["teams"])
     assert all(len(i["on_field"]) == 11 for i in st["teams"].values())
     bench = g.get_channel(st["bench_channel_id"])
-    assert bench.overwrites["everyone"].k == {"view_channel": False, "connect": False}, "bench should start hidden at 22"
+    assert bench.overwrites["everyone"].k == {"view_channel": True, "connect": False}, "bench should start locked (still visible) at 22"
     for t in teams:
         vc = g.get_channel(st["teams"][t]["voice_channel_id"])
         assert vc.user_limit == 11 and vc.name.endswith("MAX Players") and vc.category_id == slot["category_id"], (vc.name, vc.user_limit)
@@ -232,7 +232,7 @@ async def rivals():
     await join_bench(g, cog, st, 201)
     it = fakes.Interaction(g, cap); await slot["panel"]["view"].button("Add sub").callback(it); await settle()
     assert len(st["teams"][t]["on_field"]) == 11 and vc.name.endswith("MAX Players"), it.replies
-    assert bench.overwrites["everyone"].k["view_channel"] is False
+    assert bench.overwrites["everyone"].k == {"view_channel": True, "connect": False}  # locked again, still visible
     # admin drops into the full channel -> 12, leaves -> 11
     adm = x["admin"]; before = vs(None); adm.join(vc); await cog.on_voice_state_update(adm, before, vs(vc))
     assert vc.user_limit == 12, vc.user_limit

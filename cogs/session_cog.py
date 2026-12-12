@@ -1137,12 +1137,17 @@ class SessionCog(commands.Cog):
 
     def _sub_candidates(self, state, guild, team_id):
         """Everyone in the Bench who could be pulled onto team_id, longest
-        waiting first (anyone already on that team is excluded; someone on a
-        DIFFERENT team is still fair game and gets properly transferred). A
-        team that already has NA players sees only the NA players waiting, if
+        waiting first. Anyone already seated on ANY team is excluded, even if
+        they're sitting in the Bench: seated players are locked out of it, so
+        the only way in is being dragged by someone with Move Members (an
+        admin or a captain), and that must never let another team pull them
+        as a sub (Founder, 12 Dec 2026: no poaching). Moving a player between
+        teams goes through the captains' move-player button instead. A team
+        that already has NA players sees only the NA players waiting, if
         there are any, so NA players stay grouped through subs."""
         on_team = state["teams"][team_id]["on_field"]
-        candidates = [m for m in self._bench_waiting(state, guild) if m.id not in on_team]
+        seated = set().union(*(info["on_field"] for info in state["teams"].values()))
+        candidates = [m for m in self._bench_waiting(state, guild) if m.id not in seated]
         guild_id = state["guild_id"]
         if candidates and any((db.get_player(guild_id, pid) or {}).get("is_na") for pid in on_team):
             na_only = [m for m in candidates if (db.get_player(guild_id, m.id) or {}).get("is_na")]
@@ -1603,7 +1608,7 @@ class SessionCog(commands.Cog):
         # apply to genuine bench-only overflow players, who are meant to be there.
         seated_ids = [m["discord_id"] for t in built for m in t["members"]]
         # a full pop can start with every team already at its cap (Rivals at
-        # 22): the Bench has nothing to do then, so it starts hidden
+        # 22): the Bench has nothing to do then, so it starts locked (still visible)
         all_full = bool(built) and all(len(t["members"]) >= config.team_cap(mode) for t in built)
 
         def team_call(i, built_team):
@@ -2231,11 +2236,13 @@ class SessionCog(commands.Cog):
     async def _sync_bench_visibility(self, guild, state):
         """The Bench only exists to feed subs onto teams, so while EVERY team
         is at its hard cap (League 7, Rivals 11) there is nothing it can do
-        and it is hidden from the server. The moment any team drops below
-        its cap (a player removed or transferred out) it comes back. Derived
-        from the rosters every time, so it can't get stuck either way.
-        Hiding is done on the @everyone permission only: the channel itself,
-        its id and everything that points at it stay exactly as they are."""
+        and it is LOCKED: still visible to everyone (Founder, 12 Dec 2026:
+        console players couldn't find it when it was hidden), but nobody can
+        join it. The moment any team drops below its cap (a player removed or
+        transferred out) it opens again. Derived from the rosters every time,
+        so it can't get stuck either way. ("bench_hidden" in the state now
+        means locked.) Done on the @everyone permission only: the channel
+        itself, its id and everything that points at it stay exactly as they are."""
         all_full = bool(state["teams"]) and all(
             len(info["on_field"]) >= _cap(state) for info in state["teams"].values()
         )
@@ -2246,7 +2253,7 @@ class SessionCog(commands.Cog):
             return
         try:
             await bench_channel.set_permissions(
-                guild.default_role, view_channel=not all_full, connect=not all_full
+                guild.default_role, view_channel=True, connect=not all_full
             )
         except discord.HTTPException:
             return  # leave the flag alone so the next roster change tries again

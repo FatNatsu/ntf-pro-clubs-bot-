@@ -1,0 +1,35 @@
+"""12 Dec 2026: the Bench is always visible (locked, never hidden, when every
+team is full), and a player already seated on a team is never offered as a
+sub - even if someone with Move Members drags them into the Bench."""
+import sys, os, asyncio
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run_sessions as R  # reuses its fake guild, session set-up and helpers
+
+
+async def main():
+    # ---- League force start, 16 players: 4 a side, teams have room
+    g, cog, sid, st, x = await R.make("league", 16, 51)
+    bench = g.get_channel(st["bench_channel_id"])
+    assert bench.overwrites["everyone"].k == {"view_channel": True, "connect": True}, bench.overwrites["everyone"].k
+    teams = list(st["teams"])
+    a, b = teams[0], teams[1]
+    # a regular player from team B gets dragged into the Bench
+    dragged = next(p for p in st["teams"][b]["on_field"] if p != st["teams"][b]["captain_id"])
+    await R.join_bench(g, cog, st, dragged)
+    assert dragged not in [m.id for m in cog._sub_candidates(st, g, a)], "seated player offered as a sub"
+    pick, _pool, _forced = cog._pick_sub(st, g, a)
+    assert pick is None, "team A could pull team B's player"
+    # a genuine late arrival in the Bench is still offered
+    await R.join_bench(g, cog, st, 201)
+    assert [m.id for m in cog._sub_candidates(st, g, a)] == [201], cog._sub_candidates(st, g, a)
+    assert dragged in st["teams"][b]["on_field"]
+    print("NO POACH OK")
+
+    # ---- Rivals full pop, 22: every team full, so the Bench is locked but still shown
+    g, cog, sid, st, x = await R.make("rivals", 22, 52)
+    bench = g.get_channel(st["bench_channel_id"])
+    assert st["bench_hidden"] and bench.overwrites["everyone"].k == {"view_channel": True, "connect": False}
+    print("BENCH ALWAYS VISIBLE OK")
+
+
+asyncio.run(main())
