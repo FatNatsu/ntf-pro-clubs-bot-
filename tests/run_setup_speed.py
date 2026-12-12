@@ -74,8 +74,8 @@ async def main():
     assert "edit channel" not in calls, calls         # no moves, no renames
     bench = g.get_channel(st["bench_channel_id"])
     seated = {p for t in st["teams"].values() for p in t["on_field"]}
-    # every team full: the Bench is locked but still visible (never hidden, so console players can find it)
-    assert st["bench_hidden"] and bench.overwrites["everyone"].k == {"view_channel": True, "connect": False}
+    # every team full: the Bench is still open (console can't see hidden or locked channels)
+    assert not st["bench_hidden"] and bench.overwrites["everyone"].k == {"view_channel": True, "connect": True}
     for uid in seated:   # seated players (captains and a ghost who's playing too) can't sit in the Bench
         assert ow(bench, uid) == {"view_channel": True, "connect": False}, (uid, ow(bench, uid))
     for uid in (201, 202):   # spectator ghosts roam freely

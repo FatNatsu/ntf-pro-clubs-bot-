@@ -1,5 +1,5 @@
-"""12 Dec 2026: the Bench is always visible (locked, never hidden, when every
-team is full), and a player already seated on a team is never offered as a
+"""12 Dec 2026: the Bench is always open to everyone (console Discord shows
+neither hidden nor locked channels), and a player already seated on a team is never offered as a
 sub - even if someone with Move Members drags them into the Bench."""
 import sys, os, asyncio
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -25,11 +25,19 @@ async def main():
     assert dragged in st["teams"][b]["on_field"]
     print("NO POACH OK")
 
-    # ---- Rivals full pop, 22: every team full, so the Bench is locked but still shown
+    # ---- Rivals full pop, 22: every team full, the Bench is still open to everyone
     g, cog, sid, st, x = await R.make("rivals", 22, 52)
     bench = g.get_channel(st["bench_channel_id"])
-    assert st["bench_hidden"] and bench.overwrites["everyone"].k == {"view_channel": True, "connect": False}
-    print("BENCH ALWAYS VISIBLE OK")
+    assert not st["bench_hidden"] and bench.overwrites["everyone"].k == {"view_channel": True, "connect": True}
+    # a late arrival waits there with every team full, then gets pulled when a spot opens
+    await R.join_bench(g, cog, st, 201)
+    t = list(st["teams"])[0]
+    assert cog._pick_sub(st, g, t)[0] is not None and cog._pick_sub(st, g, t)[0].id == 201
+    # a bench left locked by the old version is re-opened on the next roster sync
+    st["bench_hidden"] = True
+    await cog._sync_bench_visibility(g, st)
+    assert not st["bench_hidden"] and bench.overwrites["everyone"].k == {"view_channel": True, "connect": True}
+    print("BENCH ALWAYS OPEN OK")
 
 
 asyncio.run(main())

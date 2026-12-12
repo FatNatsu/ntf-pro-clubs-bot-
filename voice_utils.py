@@ -66,10 +66,9 @@ async def create_bench_channel(guild, category, captain_ids, ghost_ids=(), locke
     get Move Members so they can always get in and drag people around.
     locked_ids: players already seated on a team - they can see the Bench but
     not sit in it (so another team's sub request can't poach them). This
-    applies to captains too, exactly as before. hidden: every team starts
-    full, so the Bench starts LOCKED - still visible to everyone, but nobody
-    can join it until a spot frees up (see SessionCog._sync_bench_visibility).
-    It is never hidden: console players couldn't find it when it was."""
+    applies to captains too, exactly as before. hidden: kept for older
+    callers only; sessions now always pass False, because console Discord
+    shows neither hidden nor locked channels (Founder, 12 Dec 2026)."""
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(view_channel=True, connect=not hidden),
         guild.me: discord.PermissionOverwrite(view_channel=True, connect=True, move_members=True, mute_members=True),

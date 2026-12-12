@@ -1607,9 +1607,9 @@ class SessionCog(commands.Cog):
         # request - they're locked out of Bench specifically. This does NOT
         # apply to genuine bench-only overflow players, who are meant to be there.
         seated_ids = [m["discord_id"] for t in built for m in t["members"]]
-        # a full pop can start with every team already at its cap (Rivals at
-        # 22): the Bench has nothing to do then, so it starts locked (still visible)
-        all_full = bool(built) and all(len(t["members"]) >= config.team_cap(mode) for t in built)
+        # The Bench always starts open to everyone, even when a full pop
+        # (Rivals at 22) seats every team at its cap: console players can't
+        # see hidden or locked channels (Founder, 12 Dec 2026).
 
         def team_call(i, built_team):
             team_id = built_team["_team_id"]
@@ -1647,7 +1647,7 @@ class SessionCog(commands.Cog):
         channel_results = await asyncio.gather(
             *(team_call(i, built_team) for i, built_team in enumerate(built)),
             voice_utils.create_bench_channel(
-                guild, category, captain_ids, ghost_ids=ghost_ids, locked_ids=seated_ids, hidden=all_full
+                guild, category, captain_ids, ghost_ids=ghost_ids, locked_ids=seated_ids
             ),
             voice_utils.create_read_only_text_channel(guild, category, config.SUB_QUEUE_CHANNEL_NAME),
             *(make_game_channels(i, c) for i, c in enumerate(slot_categories)),
@@ -1790,7 +1790,7 @@ class SessionCog(commands.Cog):
             "match_rosters": {},  # match_id -> {"team_a": {ids}, "team_b": {ids}} once frozen via Match Live
             "admin_log_channel_id": (db.get_guild_config(guild.id) or {}).get("admin_log_channel_id"),
             "is_test": is_test,
-            "bench_hidden": all_full,  # set when the Bench was created
+            "bench_hidden": False,  # the Bench is always open now (see _sync_bench_visibility)
             # the game categories already carry round 1's names
             "rename_applied": {c.id: c.name for c in slot_categories},
             # remembered so the queue channel clean-up after ANOTHER session
@@ -2234,30 +2234,27 @@ class SessionCog(commands.Cog):
                     pass
 
     async def _sync_bench_visibility(self, guild, state):
-        """The Bench only exists to feed subs onto teams, so while EVERY team
-        is at its hard cap (League 7, Rivals 11) there is nothing it can do
-        and it is LOCKED: still visible to everyone (Founder, 12 Dec 2026:
-        console players couldn't find it when it was hidden), but nobody can
-        join it. The moment any team drops below its cap (a player removed or
-        transferred out) it opens again. Derived from the rosters every time,
-        so it can't get stuck either way. ("bench_hidden" in the state now
-        means locked.) Done on the @everyone permission only: the channel
-        itself, its id and everything that points at it stay exactly as they are."""
-        all_full = bool(state["teams"]) and all(
-            len(info["on_field"]) >= _cap(state) for info in state["teams"].values()
-        )
-        if state.get("bench_hidden", False) == all_full:
+        """The Bench is ALWAYS open to everyone, even while every team is at
+        its hard cap (Founder, 12 Dec 2026). It used to be hidden, then
+        locked, while every team was full - but console Discord shows neither
+        hidden nor locked channels, so console players couldn't find it at
+        all. Late arrivals can now wait there and get their place in the sub
+        queue straight away. Players already seated on a team are still
+        locked out of it (their own overwrite), and a seated player can never
+        be pulled as a sub anyway (_sub_candidates).
+        This only re-opens a Bench left locked by an older version of the
+        bot (a session recovered after an update); "bench_hidden" stays
+        False from then on."""
+        if not state.get("bench_hidden", False):
             return
         bench_channel = guild.get_channel(state["bench_channel_id"])
         if not bench_channel:
             return
         try:
-            await bench_channel.set_permissions(
-                guild.default_role, view_channel=True, connect=not all_full
-            )
+            await bench_channel.set_permissions(guild.default_role, view_channel=True, connect=True)
         except discord.HTTPException:
             return  # leave the flag alone so the next roster change tries again
-        state["bench_hidden"] = all_full
+        state["bench_hidden"] = False
 
     def _schedule_team_name_sync(self, guild, state, team_id):
         """Keeps a team's voice channel name in step with whether the team is

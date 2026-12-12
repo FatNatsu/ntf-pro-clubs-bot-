@@ -164,12 +164,13 @@ can post this panel; any player can then ready up from it.
      "<club> - MAX Players"; the name goes back when a seat opens. Discord
      only lets a channel be renamed about twice every ten minutes, so the
      name can lag behind.
-   - While **every** team is at its hard cap (7 in League, 11 in Rivals) the
-     Bench channel is locked: everyone can still see it, but nobody can join
-     it, since nobody can be subbed on. It opens again as soon as a player is
-     removed or transferred out. In League the Bench stays open while teams
-     sit at 6, because a 7th can still be requested. (It used to be hidden;
-     console players couldn't find it, so since 12 Dec 2026 it's always shown.)
+   - The Bench is always open to everyone, even while **every** team is at
+     its hard cap (7 in League, 11 in Rivals): late arrivals wait there and
+     keep their place in the sub queue until a spot opens. (It used to be
+     hidden, then locked, while every team was full; console Discord shows
+     neither hidden nor locked channels, so since 12 Dec 2026 it's always
+     open.) Players already on a team can't sit in it, and are never offered
+     as a sub even if someone drags them in.
    - A team channel's user limit is the cap **plus** one for every spectator
      watching it and every admin sitting in it who isn't on the team (11
      becomes 13 with two extra), and drops back when they leave.
