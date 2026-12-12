@@ -39,5 +39,18 @@ async def main():
     assert not st["bench_hidden"] and bench.overwrites["everyone"].k == {"view_channel": True, "connect": True}
     print("BENCH ALWAYS OPEN OK")
 
+    # ---- admins with Manage Server can see the captains' panel channels
+    import voice_utils
+    from fakes import Guild, Role
+    g = Guild(53)
+    mods, owner, bots, plain = (Role("Mods", manage_guild=True), Role("Owner", administrator=True, manage_guild=True),
+                                Role("SomeBot", manage_guild=True, managed=True), Role("Players"))
+    g.roles = [mods, owner, bots, plain]
+    ch = await voice_utils.create_private_text_channel(g, None, "match-1-captains", member_ids=[])
+    assert ch.overwrites[mods].k == {"view_channel": True, "send_messages": True}
+    assert owner not in ch.overwrites and bots not in ch.overwrites and plain not in ch.overwrites
+    assert ch.overwrites["everyone"].k["view_channel"] is False
+    print("ADMINS SEE CAPTAINS PANEL OK")
+
 
 asyncio.run(main())

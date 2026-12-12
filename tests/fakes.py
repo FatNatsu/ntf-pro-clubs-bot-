@@ -156,10 +156,20 @@ class Member:
     async def edit(self, mute=None, **k):
         if mute is not None: self.muted = mute
 
+class RolePerms:
+    def __init__(self, manage_guild=False, administrator=False):
+        self.manage_guild = manage_guild; self.administrator = administrator
+class Role:
+    def __init__(self, name, manage_guild=False, administrator=False, managed=False):
+        self.name = name; self.permissions = RolePerms(manage_guild, administrator); self.managed = managed
+    def __hash__(self): return hash(("r", self.name))
+    def __eq__(self, o): return isinstance(o, Role) and o.name == self.name
+
 class Guild:
     def __init__(self, gid=1):
         self.id = gid; self.channels = {}; self.members = {}
         self.default_role = "everyone"; self.me = Member(self, 1, admin=True)
+        self.roles = []  # server roles: tests add Role(...) to check who's let into private channels
     def add_member(self, uid, admin=False):
         m = Member(self, uid, admin); self.members[uid] = m; return m
     def get_member(self, uid): return self.members.get(uid)

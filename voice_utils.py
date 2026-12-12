@@ -102,14 +102,23 @@ async def create_read_only_text_channel(guild, category, name):
 
 
 async def create_private_text_channel(guild, category, name, member_ids=()):
-    """Hidden from everyone but the bot (and admins, who see every channel).
+    """Hidden from everyone but the bot and the server's admins.
     Used for a game's captains channel - the two captains playing that game
     are let in round by round (see SessionCog._sync_captains_access); the
-    first round's two can be let in by the create call itself (member_ids)."""
+    first round's two can be let in by the create call itself (member_ids).
+    Admins: every role with Manage Server is let in, because that's the same
+    permission the captains' panel buttons accept (is_captain_or_admin).
+    Before 12 Dec 2026 only roles with the full Administrator permission
+    could see the channel, so Manage Server admins could press the buttons
+    but couldn't reach them (Founder: admins should be able to use the
+    captains' panel too)."""
     overwrites = {
         guild.default_role: discord.PermissionOverwrite(view_channel=False, send_messages=False),
         guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True),
     }
+    for role in guild.roles:
+        if role.permissions.manage_guild and not role.permissions.administrator and not role.managed:
+            overwrites[role] = discord.PermissionOverwrite(view_channel=True, send_messages=True)
     for uid in member_ids:
         member = guild.get_member(uid)
         if member:
