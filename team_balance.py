@@ -103,6 +103,29 @@ def build_teams(queued_players: list, num_teams: int, initial_team_size: int = N
 
     remaining_teams_needed = num_teams - len(teams)
 
+    # A listed captain in the queue is never passed over (Founder, 13 Dec 2026):
+    # if more listed captains are queued than the other teams need, the spare
+    # ones captain any NA/girl team that has no listed captain of its own. The
+    # lowest-rated player of that group goes back into the pool to make room.
+    # (With fewer listed captains than teams, every one of them still captains
+    # a team, so a non-listed captain only ever exists when none are spare.)
+    for team in teams:
+        spare = sorted([p for p in pool if p["is_captain"]], key=lambda p: -p["mmr"])
+        if len(spare) <= remaining_teams_needed or team["captain"]["is_captain"]:
+            continue
+        new_captain = spare[0]
+        pool.remove(new_captain)
+        others = team["members"][1:]  # members[0] is the old captain, who stays on the team
+        if others:
+            dropped = min(others, key=lambda p: p["mmr"])
+            team["members"].remove(dropped)
+            pool.append(dropped)
+        else:
+            team["members"].remove(team["captain"])
+            pool.append(team["captain"])
+        team["captain"] = new_captain
+        team["members"].insert(0, new_captain)
+
     # --- choose captains for the remaining teams -------------------------
     whitelisted = sorted([p for p in pool if p["is_captain"]], key=lambda p: -p["mmr"])
     chosen_captains = whitelisted[:remaining_teams_needed]
