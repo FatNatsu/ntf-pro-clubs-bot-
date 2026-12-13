@@ -38,7 +38,7 @@ def finals(x):
 
 
 async def main():
-    # ---- Rivals 1-1, level goal difference -> a Decider, which counts and settles 1st
+    # ---- Rivals 1-1 -> a Decider, which counts and settles 1st
     g, cog, sid, st, x = await make("rivals", 12, 41)
     a, b = list(st["teams"])
     assert st["total_rounds"] == 2
@@ -62,13 +62,14 @@ async def main():
     assert team == a and early in players and late in players and not (players & st["teams"][b]["on_field"])
     await settle()
 
-    # ---- Rivals 1-1 but goal difference differs -> no Decider
+    # ---- Rivals 1-1 with different goal difference -> still a Decider (goals ignored in Rivals, 13 Dec 2026)
     g, cog, sid, st, x = await make("rivals", 12, 42)
     a, b = list(st["teams"])
-    await play(g, cog, st, x, lambda p, q: (a, 4, 0))
+    await play(g, cog, st, x, lambda p, q: (a, 2, 1))
+    await play(g, cog, st, x, lambda p, q: (b, 4, 0))
+    assert st.get("decider") and st["current_round"] == 3 and not st.get("finished")
     await play(g, cog, st, x, lambda p, q: (b, 1, 0))
-    assert not st.get("decider") and st.get("finished") and len(finals(x)) == 1
-    assert [w[1] for w in awards if w[0] == sid] == [a]
+    assert st.get("finished") and [w[1] for w in awards if w[0] == sid] == [b]
     await settle()
 
     # ---- Decider never played (admin ends the session) -> both share 1st, once

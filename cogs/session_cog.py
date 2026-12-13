@@ -2637,15 +2637,27 @@ class SessionCog(commands.Cog):
                     if team in gf:
                         gf[team] += mine
                         ga[team] += theirs
-        ranked = sorted(state["teams"].keys(), key=lambda t: (-wins[t], losses[t], -(gf[t] - ga[t]), -gf[t]))
+        # Rivals ignores goals entirely (Founder decision, 13 Dec 2026): level
+        # on wins and losses means a Decider, whatever the scores were.
+        if state["mode"] == "rivals":
+            ranked = sorted(state["teams"].keys(), key=lambda t: (-wins[t], losses[t]))
+        else:
+            ranked = sorted(state["teams"].keys(), key=lambda t: (-wins[t], losses[t], -(gf[t] - ga[t]), -gf[t]))
         return ranked, wins, losses, gf, ga
+
+    def _tie_key(self, state, wins, losses, gf, ga):
+        """What counts as 'level' for 1st: wins and losses only in Rivals;
+        wins, losses and goal difference in League."""
+        if state["mode"] == "rivals":
+            return lambda t: (wins[t], losses[t])
+        return lambda t: (wins[t], losses[t], gf[t] - ga[t])
 
     def _tied_for_first(self, state, all_matches):
         """The two teams level for 1st on wins, losses and goal difference, or
         None. Three or more level teams don't get a decider (one game can't
         settle it); goals scored decides those, then they share 1st."""
         ranked, wins, losses, gf, ga = self._standings(state, all_matches)
-        key = lambda t: (wins[t], losses[t], gf[t] - ga[t])
+        key = self._tie_key(state, wins, losses, gf, ga)
         level = [t for t in ranked if key(t) == key(ranked[0])]
         return tuple(level) if len(level) == 2 else None
 
@@ -2656,7 +2668,7 @@ class SessionCog(commands.Cog):
     async def _announce_decider(self, guild, session_id, club_a, club_b):
         state = self.active_sessions[session_id]
         text = (
-            f"⚔️ **{club_a} and {club_b} are level for 1st** on wins, losses and goal difference — "
+            f"⚔️ **{club_a} and {club_b} are level for 1st** {'on wins and losses' if state['mode'] == 'rivals' else 'on wins, losses and goal difference'} — "
             f"they play **one more game, the Decider**. The winner takes 1st and the +{config.SESSION_WIN_BONUS_MMR} MMR "
             f"session bonus. It counts for MMR like any other game. Press ▶️ Match Live at kick-off."
         )
@@ -2687,7 +2699,10 @@ class SessionCog(commands.Cog):
         # Decider, so here a level top can only be three or more teams still
         # level on goals scored - they share 1st.
         team_ids_ranked, wins_by_team, losses_by_team, goals_for, goals_against = self._standings(state, all_matches)
-        full_key = lambda t: (wins_by_team[t], losses_by_team[t], goals_for[t] - goals_against[t], goals_for[t])
+        if state["mode"] == "rivals":
+            full_key = lambda t: (wins_by_team[t], losses_by_team[t])
+        else:
+            full_key = lambda t: (wins_by_team[t], losses_by_team[t], goals_for[t] - goals_against[t], goals_for[t])
         winners = [t for t in team_ids_ranked if full_key(t) == full_key(team_ids_ranked[0])]
 
         medals = ["🥇", "🥈", "🥉", "4️⃣"]
@@ -2727,10 +2742,8 @@ class SessionCog(commands.Cog):
             bonus_note = ""
             if team_id in winners:
                 bonus_note = " (test — no bonus applied)" if state["is_test"] else f" (+{config.SESSION_WIN_BONUS_MMR} MMR session bonus)"
-            lines.append(
-                f"{medal} **{club}** — {wins}W-{losses}L — GD {gd_text} "
-                f"({goals_for[team_id]}-{goals_against[team_id]}) — Captain <@{captain}>{bonus_note}"
-            )
+            gd_part = "" if state["mode"] == "rivals" else f" — GD {gd_text} ({goals_for[team_id]}-{goals_against[team_id]})"
+            lines.append(f"{medal} **{club}** — {wins}W-{losses}L{gd_part} — Captain <@{captain}>{bonus_note}")
 
         title = "🏁 Test Session Complete — Final Standings" if state["is_test"] else "🏁 Session Complete — Final Standings"
         embed = discord.Embed(title=title, description="\n".join(lines), color=discord.Color.gold())

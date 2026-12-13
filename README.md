@@ -207,7 +207,7 @@ can post this panel; any player can then ready up from it.
     final standings and the +15 session bonus happen once, even when both
     League games finish at the same moment, and a result can't be undone
     after the final standings are in.
-    - **Ranking:** wins, then fewest losses, then goal difference.
+    - **Ranking:** wins, then fewest losses, then goal difference (League only; Rivals ignores goals: 1 win each always means a Decider).
     - **Decider:** if two teams are still level for 1st, they play one more
       game, the Decider. It counts for MMR like any other game, and the
       winner takes 1st. If an admin ends the session before it's played,
