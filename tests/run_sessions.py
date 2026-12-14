@@ -97,9 +97,20 @@ async def league():
     assert "Only a team's captain" in it.last, it.last
     it = fakes.Interaction(g, cap_of(g, st, other)); await panel(other).button("Add sub").callback(it)
     assert "Not your turn" in it.last, it.last
-    it = fakes.Interaction(g, x["admin"]); await panel(turn).button("Add sub").callback(it)
-    assert "admin controls" in it.last, it.last
-    it = fakes.Interaction(g, cap_of(g, st, turn)); await panel(turn).button("Add sub").callback(it)
+    # an admin who isn't captaining: Add sub pulls for the on-turn team,
+    # even pressed on the OTHER game's panel (14 Dec 2026)
+    other_game_panel = next(sl["panel"]["view"] for sl in st["slots"] if turn not in sl["team_ids"])
+    assert st["teams"][turn]["club_name"] in other_game_panel.button("Add sub").label
+    # admin Transfer / Remove list every rostered player, not "use the admin log"
+    it = fakes.Interaction(g, x["admin"]); await panel(turn).button("Transfer").callback(it)
+    assert it.last_view is not None and "admin" not in (it.last or "").lower(), it.last
+    seen = {int(o.value) for o in it.last_view.children[0].options}
+    assert seen == set().union(*(i["on_field"] for i in st["teams"].values())), "admin should see every player"
+    it = fakes.Interaction(g, x["admin"]); await panel(turn).button("Remove").callback(it)
+    assert it.last_view is not None and len({o.value.split(":")[0] for o in it.last_view.children[0].options}) == len(teams)
+    it = fakes.Interaction(g, x["admin"]); await panel(turn).button("Request 7th").callback(it)
+    assert it.last_view is not None and "pick the team" in it.last.lower(), it.last
+    it = fakes.Interaction(g, x["admin"]); await other_game_panel.button("Add sub").callback(it)
     await settle()
     assert len(st["teams"][turn]["on_field"]) == 5, it.replies
     assert "(5)" in slot_of(st, turn)["public_message"].embeds[-1].fields[list(slot_of(st, turn)["team_ids"]).index(turn)][0]

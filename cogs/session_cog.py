@@ -649,6 +649,39 @@ class TransferPlayerSelectView(discord.ui.View):
         )
 
 
+async def _admin_pull_picker(cog, session_id, interaction: discord.Interaction, state):
+    """Admin: pick any team under its cap and pull a sub for it (the extra
+    seat when the team is already at its normal size). Used by the admin
+    panel and by admins pressing the captains' panel."""
+    options = [
+        discord.SelectOption(
+            label=f"{info['club_name']} ({len(info['on_field'])})", value=str(team_id)
+        )
+        for team_id, info in state["teams"].items() if len(info["on_field"]) < _cap(state)
+    ]
+    if not options:
+        await interaction.response.send_message("Every team is already at its cap.", ephemeral=True)
+        return
+    view = discord.ui.View(timeout=60)
+    select = discord.ui.Select(placeholder="Pull a sub for which team?", options=options)
+
+    async def on_select(select_interaction: discord.Interaction):
+        team_id = int(select.values[0])
+        current = cog.active_sessions.get(session_id)
+        if not current:
+            await select_interaction.response.send_message("This session has ended.", ephemeral=True)
+            return
+        # a team already at its normal size is asking for the last-resort seat
+        extra = len(current["teams"][team_id]["on_field"]) >= _normal(current)
+        await cog.request_sub(
+            select_interaction, session_id, team_id, current["teams"][team_id]["club_name"], extra=extra
+        )
+
+    select.callback = on_select
+    view.add_item(select)
+    await interaction.response.send_message("Pick the team to pull a sub for:", view=view, ephemeral=True)
+
+
 class CaptainPanelView(discord.ui.View):
     """The roster controls for ONE game, posted in that game's captains-only
     channel - so the two captains playing each other have their own panel,
@@ -662,7 +695,11 @@ class CaptainPanelView(discord.ui.View):
     - Transfer Player: move one of YOUR OWN players onto any other team,
       including a team in the other game.
     - Remove Player: take one of YOUR OWN players off the roster.
-    Admins who aren't captaining use the admin panel in the admin log."""
+    An admin who isn't captaining can press these too (Founder, 14 Dec 2026):
+    Add sub pulls for whichever team's turn it is (the team named on the
+    button), Request Nth player asks which team, and Transfer / Remove list
+    every rostered player. An admin who IS captaining acts for their own
+    team, like any captain."""
 
     def __init__(self, cog: "SessionCog", session_id, mode):
         super().__init__(timeout=None)
@@ -702,9 +739,12 @@ class CaptainPanelView(discord.ui.View):
             self.sub_button.label = f"Add sub (next: {teams[turn_team_id]['club_name']})"[:80]
             self.sub_button.style = discord.ButtonStyle.success
 
+    ADMIN = "admin"  # _own_team's answer for an admin who isn't captaining
+
     async def _own_team(self, interaction: discord.Interaction, action: str):
-        """Returns (state, team_id) for the team the presser captains, or
-        (None, None) after telling them why they can't."""
+        """Returns (state, team_id) for the team the presser captains,
+        (state, ADMIN) for an admin who isn't captaining, or (None, None)
+        after telling them why they can't."""
         state = self.cog.active_sessions.get(self.session_id)
         if not state:
             await interaction.response.send_message("This session has ended.", ephemeral=True)
@@ -712,10 +752,8 @@ class CaptainPanelView(discord.ui.View):
         team_id = self.cog.captained_team(state, interaction.user.id)
         if team_id is None:
             if interaction.user.guild_permissions.manage_guild:
-                msg = f"You aren't captaining a team — use the admin controls in the admin log to {action}."
-            else:
-                msg = f"Only a team's captain can {action}."
-            await interaction.response.send_message(msg, ephemeral=True)
+                return state, self.ADMIN
+            await interaction.response.send_message(f"Only a team's captain can {action}.", ephemeral=True)
             return None, None
         return state, team_id
 
@@ -723,11 +761,22 @@ class CaptainPanelView(discord.ui.View):
         state, team_id = await self._own_team(interaction, "request a sub")
         if team_id is None:
             return
+        if team_id == self.ADMIN:
+            # same team the button names: whoever's turn it is
+            team_id = self.cog._sub_turn_team(state)
+            if team_id is None:
+                await interaction.response.send_message(
+                    "No team can take a sub right now — every team is full.", ephemeral=True
+                )
+                return
         await self.cog.request_sub(interaction, self.session_id, team_id, state["teams"][team_id]["club_name"])
 
     async def _extra_callback(self, interaction: discord.Interaction):
         state, team_id = await self._own_team(interaction, "request an extra player")
         if team_id is None:
+            return
+        if team_id == self.ADMIN:
+            await _admin_pull_picker(self.cog, self.session_id, interaction, state)
             return
         await self.cog.request_sub(
             interaction, self.session_id, team_id, state["teams"][team_id]["club_name"], extra=True
@@ -737,21 +786,35 @@ class CaptainPanelView(discord.ui.View):
         state, team_id = await self._own_team(interaction, "transfer a player")
         if team_id is None:
             return
-        view = TransferPlayerSelectView(self.cog, self.session_id, only_team_id=team_id)
+        if team_id == self.ADMIN:
+            prompt = "Who do you want to transfer?"
+            view = _player_picker(self.cog, self.session_id, TransferPlayerSelectView, prompt)
+            empty = "Nobody is currently rostered to transfer."
+        else:
+            prompt = "Which of your players do you want to transfer?"
+            view = TransferPlayerSelectView(self.cog, self.session_id, only_team_id=team_id)
+            empty = "Nobody is on your team to transfer."
         if not view.children:
-            await interaction.response.send_message("Nobody is on your team to transfer.", ephemeral=True)
+            await interaction.response.send_message(empty, ephemeral=True)
             return
-        await interaction.response.send_message("Which of your players do you want to transfer?", view=view, ephemeral=True)
+        await interaction.response.send_message(prompt, view=view, ephemeral=True)
 
     async def _remove_callback(self, interaction: discord.Interaction):
         state, team_id = await self._own_team(interaction, "remove a player")
         if team_id is None:
             return
-        view = RemovePlayerSelectView(self.cog, self.session_id, only_team_id=team_id)
+        if team_id == self.ADMIN:
+            prompt = "Remove who from their team entirely?"
+            view = _player_picker(self.cog, self.session_id, RemovePlayerSelectView, prompt)
+            empty = "Nobody is currently rostered to remove."
+        else:
+            prompt = "Remove which of your players from the team?"
+            view = RemovePlayerSelectView(self.cog, self.session_id, only_team_id=team_id)
+            empty = "Nobody is on your team to remove."
         if not view.children:
-            await interaction.response.send_message("Nobody is on your team to remove.", ephemeral=True)
+            await interaction.response.send_message(empty, ephemeral=True)
             return
-        await interaction.response.send_message("Remove which of your players from the team?", view=view, ephemeral=True)
+        await interaction.response.send_message(prompt, view=view, ephemeral=True)
 
 
 class AdminPanelView(discord.ui.View):
@@ -787,33 +850,7 @@ class AdminPanelView(discord.ui.View):
         state = await self._state(interaction)
         if not state:
             return
-        options = [
-            discord.SelectOption(
-                label=f"{info['club_name']} ({len(info['on_field'])})", value=str(team_id)
-            )
-            for team_id, info in state["teams"].items() if len(info["on_field"]) < _cap(state)
-        ]
-        if not options:
-            await interaction.response.send_message("Every team is already at its cap.", ephemeral=True)
-            return
-        view = discord.ui.View(timeout=60)
-        select = discord.ui.Select(placeholder="Pull a sub for which team?", options=options)
-
-        async def on_select(select_interaction: discord.Interaction):
-            team_id = int(select.values[0])
-            current = self.cog.active_sessions.get(self.session_id)
-            if not current:
-                await select_interaction.response.send_message("This session has ended.", ephemeral=True)
-                return
-            # a team already at its normal size is asking for the last-resort seat
-            extra = len(current["teams"][team_id]["on_field"]) >= _normal(current)
-            await self.cog.request_sub(
-                select_interaction, self.session_id, team_id, current["teams"][team_id]["club_name"], extra=extra
-            )
-
-        select.callback = on_select
-        view.add_item(select)
-        await interaction.response.send_message("Pick the team to pull a sub for:", view=view, ephemeral=True)
+        await _admin_pull_picker(self.cog, self.session_id, interaction, state)
 
     async def _transfer_callback(self, interaction: discord.Interaction):
         state = await self._state(interaction)
