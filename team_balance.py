@@ -57,7 +57,7 @@ def _cluster_whitelist(pool: list, teams: list, flag_key: str, initial_team_size
         if not chunk:
             continue
         chunk_whitelisted = sorted([p for p in chunk if p["is_captain"]], key=lambda p: -p["mmr"])
-        captain = chunk_whitelisted[0] if chunk_whitelisted else chunk[0]
+        captain = chunk_whitelisted[0] if chunk_whitelisted else min(chunk, key=_stand_in_order)
         members = [captain] + [p for p in chunk if p is not captain]
         teams.append({"captain": captain, "members": members, "bench": []})
 
@@ -67,10 +67,19 @@ def _cluster_whitelist(pool: list, teams: list, flag_key: str, initial_team_size
     pool.extend(overflow)
 
 
+def _stand_in_order(p):
+    """Who captains a team when no listed captain is left for it: highest
+    MMR first, but admins who aren't on the captain list go last (Founder,
+    17 Dec 2026) - they run the session from the admin log and shouldn't be
+    handed a team just for their rating. They're only picked when nobody
+    else is left."""
+    return (bool(p.get("is_admin")), -p["mmr"])
+
+
 def build_teams(queued_players: list, num_teams: int, initial_team_size: int = None, teammate_counts: dict = None,
                 max_team_size: int = None):
     """
-    queued_players: list of dicts {discord_id, display_name, mmr, is_captain, is_na, is_girl}
+    queued_players: list of dicts {discord_id, display_name, mmr, is_captain, is_na, is_girl, is_admin?}
     initial_team_size: how many starters to seat per team right now (defaults
         to config.STARTING_TEAM_SIZE). Force-started sessions pass a smaller number
         (e.g. 4 for a 16-player league force start) - the team VOICE
@@ -132,7 +141,7 @@ def build_teams(queued_players: list, num_teams: int, initial_team_size: int = N
 
     if len(chosen_captains) < remaining_teams_needed:
         remaining_pool = [p for p in pool if p not in chosen_captains]
-        remaining_pool.sort(key=lambda p: -p["mmr"])
+        remaining_pool.sort(key=_stand_in_order)
         chosen_captains += remaining_pool[: remaining_teams_needed - len(chosen_captains)]
 
     for c in chosen_captains:

@@ -1541,7 +1541,16 @@ class SessionCog(commands.Cog):
         # Teams are balanced on the hidden rating (it carries over between
         # seasons, so a fresh season where everyone shows the starting MMR
         # still gets even teams). Copies - the visible numbers stay untouched.
-        draft_pool = [{**p, "mmr": db.balance_rating(guild.id, p["discord_id"], mode)} for p in players]
+        # is_admin: a Manage Server admin who isn't on the captain list is
+        # only made a stand-in captain when nobody else can be (17 Dec 2026)
+        def _is_admin(uid):
+            member = guild.get_member(uid)
+            return bool(member and member.guild_permissions.manage_guild)
+
+        draft_pool = [
+            {**p, "mmr": db.balance_rating(guild.id, p["discord_id"], mode), "is_admin": _is_admin(p["discord_id"])}
+            for p in players
+        ]
         # Nobody starts on the Bench: when the players don't split evenly
         # (an uneven Force Start), the leftovers are seated one per team.
         built = team_balance.build_teams(
