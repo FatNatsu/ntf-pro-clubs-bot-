@@ -402,7 +402,15 @@ def division_summary(guild_id: int, discord_id: int, season: int = None):
     }
 
 
-def golden_boot(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf"):
+def playmaker(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf"):
+    """Most assists this season - in NTF games (default) or division games.
+    Ties: goals, then assists per game."""
+    board = [t for t in golden_boot(guild_id, season, limit=None, kind=kind, include_scoreless=True) if t["assists"] > 0]
+    board.sort(key=lambda t: (-t["assists"], -t["goals"], -(t["assists"] / t["games"])))
+    return board[:limit]
+
+
+def golden_boot(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf", include_scoreless: bool = False):
     """Most goals this season - in NTF games (default) or division games.
     Ties: assists, then goals per game."""
     season = season or db.current_season(guild_id)
@@ -411,9 +419,9 @@ def golden_boot(guild_id: int, season: int = None, limit: int = 10, kind: str = 
     for r in lines:
         t = totals.setdefault(r["discord_id"], {"discord_id": r["discord_id"], "goals": 0, "assists": 0, "games": 0})
         t["goals"] += r["goals"]; t["assists"] += r["assists"]; t["games"] += 1
-    board = [t for t in totals.values() if t["goals"] > 0]
+    board = [t for t in totals.values() if t["goals"] > 0 or include_scoreless]
     board.sort(key=lambda t: (-t["goals"], -t["assists"], -(t["goals"] / t["games"])))
-    return board[:limit]
+    return board[:limit] if limit else board
 
 
 def _percentiles(values: dict) -> dict:

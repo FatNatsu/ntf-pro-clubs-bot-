@@ -9,6 +9,7 @@
 /unlink_ea     removes a link
 /ea_links      [admin] who's linked to what, with a warning on suspect links
 /golden_boot   most goals this season, in NTF games or division games
+/golden_playmaker most assists this season, in NTF games or division games
 /tier_list     S-D tiers this season (5+ counted games), from Performance Score
 (live tier list: kept in the 📊 ntf-tier-list channel /ntf_setup makes, one message per season)
 /performance_mmr [admin] Performance Score MMR top-ups on (or practice mode)
@@ -327,6 +328,29 @@ class EACog(commands.Cog):
         embed = discord.Embed(title=title, description="\n".join(lines), color=ui.accent("neutral"))
         embed.set_footer(text=("Stats from EA FC division games vs other clubs" if division else CREDIT)
                          + ". Ties: assists, then goals per game.")
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="golden_playmaker", description="Most assists this season: NTF games, or division games vs other clubs")
+    @app_commands.describe(games="NTF games (default) or EA division games")
+    async def golden_playmaker(self, interaction: discord.Interaction, games: Literal["NTF games", "Division games"] = "NTF games"):
+        division = games == "Division games"
+        board = ea_stats.playmaker(interaction.guild_id, kind="division" if division else "ntf")
+        season_no = db.current_season(interaction.guild_id)
+        if not board:
+            await interaction.response.send_message(
+                "No assists counted yet this season. Stats arrive when an admin sends them after a game night, "
+                "and players need `/link_ea`.", ephemeral=True)
+            return
+        medals = ["🥇", "🥈", "🥉"]
+        lines = [
+            f"{medals[i] if i < 3 else f'**{i + 1}.**'} <@{r['discord_id']}> — **{r['assists']}** assists · "
+            f"{r['goals']} goals · {r['games']} games"
+            for i, r in enumerate(board)
+        ]
+        title = f"🅰️ {'Division ' if division else ''}Golden Playmaker — Season {season_no}"
+        embed = discord.Embed(title=title, description="\n".join(lines), color=ui.accent("neutral"))
+        embed.set_footer(text=("Stats from EA FC division games vs other clubs" if division else CREDIT)
+                         + ". Ties: goals, then assists per game.")
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="tier_list", description="S to D tiers this season from Performance Score (5+ NTF games)")

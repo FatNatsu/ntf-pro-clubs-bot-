@@ -262,4 +262,18 @@ ea_stats.import_games(G, json.dumps([wrong]))
 why = {r["game"]["ea_match_id"]: r["reason"] for r in ea_stats.explain_unmatched(G, limit=50)}
 assert "but in EA it was No Troll Fifa vs Randoms FC" in why["E3"], why["E3"]
 assert why["W1"].startswith("different score: NTF has"), why["W1"]
+
+# ---- Playmaker: most assists; ties on goals; division option
+pm = ea_stats.playmaker(G)
+assert pm and all(r["assists"] > 0 for r in pm)
+assert [r["assists"] for r in pm] == sorted((r["assists"] for r in pm), reverse=True)
+assert [r["discord_id"] for r in ea_stats.playmaker(G, kind="division")] == [6]       # Foxy's playoff assist
+real = ea_stats.credited_lines
+tie = [{"discord_id": 1, "goals": 0, "assists": 2}, {"discord_id": 2, "goals": 3, "assists": 2}, {"discord_id": 3, "goals": 9, "assists": 0}]
+ea_stats.credited_lines = lambda g, s: {"credited": tie, "unlinked": [], "not_on_team": []}
+try:
+    assert [r["discord_id"] for r in ea_stats.playmaker(G)] == [2, 1]   # tie on assists -> more goals first; 0 assists left out
+    assert [r["discord_id"] for r in ea_stats.golden_boot(G)] == [3, 2]  # golden boot unchanged
+finally:
+    ea_stats.credited_lines = real
 print("EA STATS OK")
