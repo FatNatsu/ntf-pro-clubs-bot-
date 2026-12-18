@@ -367,7 +367,7 @@ class AdminCog(commands.Cog):
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, interaction.guild)
         await interaction.response.send_message(
             f"➕ Added {abs(amount)} **{mode}** win(s) to {member.mention}. New win count: **{new_wins}**. "
-            f"MMR adjusted {old_mmr} → **{new_mmr}** ({mmr_module.rank_for_mmr(new_mmr)}) to match.",
+            f"MMR adjusted {old_mmr} → **{new_mmr}** to match.",
             ephemeral=True,
         )
 
@@ -383,7 +383,7 @@ class AdminCog(commands.Cog):
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, interaction.guild)
         await interaction.response.send_message(
             f"➕ Added {abs(amount)} **{mode}** loss(es) to {member.mention}. New loss count: **{new_losses}**. "
-            f"MMR adjusted {old_mmr} → **{new_mmr}** ({mmr_module.rank_for_mmr(new_mmr)}) to match.",
+            f"MMR adjusted {old_mmr} → **{new_mmr}** to match.",
             ephemeral=True,
         )
 
@@ -399,7 +399,7 @@ class AdminCog(commands.Cog):
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, interaction.guild)
         await interaction.response.send_message(
             f"➖ Deducted {abs(amount)} **{mode}** win(s) from {member.mention}. New win count: **{new_wins}**. "
-            f"MMR adjusted {old_mmr} → **{new_mmr}** ({mmr_module.rank_for_mmr(new_mmr)}) to match.",
+            f"MMR adjusted {old_mmr} → **{new_mmr}** to match.",
             ephemeral=True,
         )
 
@@ -415,7 +415,7 @@ class AdminCog(commands.Cog):
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, interaction.guild)
         await interaction.response.send_message(
             f"➖ Deducted {abs(amount)} **{mode}** loss(es) from {member.mention}. New loss count: **{new_losses}**. "
-            f"MMR adjusted {old_mmr} → **{new_mmr}** ({mmr_module.rank_for_mmr(new_mmr)}) to match.",
+            f"MMR adjusted {old_mmr} → **{new_mmr}** to match.",
             ephemeral=True,
         )
 
@@ -429,8 +429,7 @@ class AdminCog(commands.Cog):
         db.set_mode_mmr(interaction.guild_id, member.id, mode, new_mmr)
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, interaction.guild)
         await interaction.response.send_message(
-            f"➖ Deducted {abs(amount)} **{mode}** MMR from {member.mention}. New MMR: **{new_mmr}** "
-            f"({mmr_module.rank_for_mmr(new_mmr)}).",
+            f"➖ Deducted {abs(amount)} **{mode}** MMR from {member.mention}. New MMR: **{new_mmr}**.",
             ephemeral=True,
         )
 

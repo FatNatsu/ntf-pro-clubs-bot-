@@ -170,7 +170,7 @@ async def _run_reset_locked(bot, guild: discord.Guild, expected_number):
             embed.add_field(name=f"{emoji} {mode.title()} — top 3 on the leaderboard", value="\n".join(crown_lines), inline=False)
             top5 = db.mode_leaderboard(guild_id, mode, limit=5)
             lines = [
-                f"`{i}.` **{mmr.rank_for_mmr(p['mmr'])}** — <@{p['discord_id']}> — {p['mmr']} MMR ({p['wins']}W-{p['losses']}L)"
+                f"`{i}.` <@{p['discord_id']}> — {p['mmr']} MMR ({p['wins']}W-{p['losses']}L)"
                 for i, p in enumerate(top5, start=1)
             ] or ["*no players tracked yet*"]
             embed.add_field(name=f"{emoji} {mode.title()} Top 5", value="\n".join(lines), inline=False)

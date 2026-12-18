@@ -774,6 +774,22 @@ def count_mode_players(guild_id: int, mode: str) -> int:
         return row["c"]
 
 
+def mode_standing(guild_id: int, discord_id: int, mode: str) -> dict:
+    """Where a player stands on a mode's leaderboard: {'position', 'of',
+    'gap'} - gap is the MMR needed to draw level with the player above
+    (None at #1). Same order as the leaderboard."""
+    ensure_player_mode_stats(guild_id, discord_id, mode)
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT discord_id, mmr FROM player_mode_stats WHERE guild_id=? AND mode=? ORDER BY mmr DESC",
+            (guild_id, mode),
+        ).fetchall()
+    for i, r in enumerate(rows):
+        if r["discord_id"] == discord_id:
+            return {"position": i + 1, "of": len(rows), "gap": (rows[i - 1]["mmr"] - r["mmr"]) if i > 0 else None}
+    return {"position": None, "of": len(rows), "gap": None}
+
+
 def get_mode_rank_position(guild_id: int, discord_id: int, mode: str):
     """1-based position on this guild's per-mode MMR leaderboard, or None
     if untracked in that mode."""

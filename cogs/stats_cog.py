@@ -92,15 +92,13 @@ def build_profile_embed(guild_id: int, member, season_no: int = None):
             if not stats:
                 embed.add_field(name=label, value="*Didn't play this mode that season*" + crown, inline=False)
                 continue
-            top = f"**{mmr.rank_for_mmr(stats['mmr'])}** · {stats['mmr']} MMR · {stats['wins']}W - {stats['losses']}L (final)"
+            top = f"**{stats['mmr']}** MMR · {stats['wins']}W - {stats['losses']}L (final)"
         else:
             stats = db.get_player_mode_stats(guild_id, member.id, key)
             place = season.crown_place(guild_id, key, member.id)
             crown = "\n" + season.crown_line(place, key) if place else ""
-            top = (
-                f"**{mmr.rank_for_mmr(stats['mmr'])}** · {stats['mmr']} MMR · {stats['wins']}W - {stats['losses']}L\n"
-                f"{mmr.rank_progress_bar(stats['mmr'])}"
-            )
+            st = db.mode_standing(guild_id, member.id, key)
+            top = f"**#{st['position']}** of {st['of']} · {stats['mmr']} MMR · {stats['wins']}W - {stats['losses']}L"
         embed.add_field(
             name=label,
             value=top + "\n" + (f"Streak: {_streak_string(*streak)}\nForm: {_form_string(form)}" if form else "*No matches played yet*") + crown,

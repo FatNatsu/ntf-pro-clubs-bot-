@@ -233,7 +233,7 @@ The shared helpers are in `ui.py`.
 ## 5. Stats & leaderboard, anywhere, anytime
 
 ```
-/rank [member]                    → rank letter (G→S), MMR, W/L
+/rank [member]                    → leaderboard position (#4 of 23), MMR, W/L, MMR to the spot above
 /leaderboard                      → top 10 by MMR for a mode, with the season countdown
 /player_stats [member]            → rank, record, last-10 form, best club, most-played-with teammate
 /club_stats club_name:<name>      → club card (the picker also lists your division-only EA clubs, e.g. Sellers V2): bot-game record and form (unplayed modes hidden), EA division W-D-L, goals and form, EA stat leaders (goals, assists, MOTM, best rating) for bot and division games, top player
@@ -241,23 +241,27 @@ The shared helpers are in `ui.py`.
 🏆 #leaderboard also keeps one message permanently up to date, refreshed
 after every reported result.
 
-## Ranks
+## MMR bands (gains only, never shown)
 
-| Rank | MMR floor |
-|------|-----------|
-| G    | 200       |
-| F    | 300       |
-| E    | 400       |
-| D    | 500 (start) |
-| C    | 600       |
-| B    | 700       |
-| A    | 900       |
-| S    | 1100      |
-| S+   | 1500      |
+Since 18 Dec 2026 the leaderboard, `/rank`, profiles and the season archive
+show plain positions (#1, #2, #3...) with no rank letters: letters belong to
+the tier list (S/A/B/C/D) alone. The bands below still set how much a win or
+loss is worth on the visible ladder (`K_FACTORS` in `config.py`).
+
+| Band | MMR floor | Win | Loss |
+|------|-----------|-----|------|
+| G    | below 300 | +32 | -0  |
+| F    | 300       | +30 | -6  |
+| E    | 400       | +29 | -12 |
+| D    | 500 (start) | +28 | -18 |
+| C    | 600       | +27 | -20 |
+| B    | 700       | +26 | -22 |
+| A    | 900       | +26 | -30 |
+| S    | 1100      | +16 | -20 |
+| S+   | 1500      | +10 | -24 |
 
 Only individual players carry MMR — clubs/teams only ever have plain
-win/loss records (see `/club_stats`). K-factor: 32 normally, 20 once you're
-A rank or above, 12 at S rank. Tune all of this, team size, bench size, and
+win/loss records (see `/club_stats`). Tune all of this, team size, bench size, and
 the queue/timeout numbers in `config.py`.
 
 ## Adding NTF to more than one server

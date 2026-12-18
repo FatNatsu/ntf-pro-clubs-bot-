@@ -57,6 +57,15 @@ class LeaderboardPaginatorView(discord.ui.View):
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
+def _gap_text(st: dict) -> str:
+    """"12 MMR behind #3" / "Top of the leaderboard 🔝"."""
+    if st["position"] == 1:
+        return "Top of the leaderboard 🔝"
+    if st["gap"] == 0:
+        return f"Level on MMR with #{st['position'] - 1}"
+    return f"{st['gap']} MMR behind #{st['position'] - 1}"
+
+
 class MMRCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -67,12 +76,12 @@ class MMRCog(commands.Cog):
         db.ensure_player(interaction.guild_id, member.id, member.display_name)
         p = db.get_player(interaction.guild_id, member.id)
         stats = db.get_player_mode_stats(interaction.guild_id, member.id, mode)
-        letter = mmr.rank_for_mmr(stats["mmr"])
+        st = db.mode_standing(interaction.guild_id, member.id, mode)
         embed = discord.Embed(title=f"{member.display_name}'s {mode.title()} Rank", color=ui.accent(mode))
-        embed.add_field(name="Rank", value=f"**{letter}**", inline=True)
+        embed.add_field(name="Leaderboard", value=f"**#{st['position']}** of {st['of']}", inline=True)
         embed.add_field(name="MMR", value=str(stats["mmr"]), inline=True)
         embed.add_field(name="Record", value=f"{stats['wins']}W - {stats['losses']}L", inline=True)
-        embed.add_field(name="Progress", value=mmr.rank_progress_bar(stats["mmr"]), inline=False)
+        embed.add_field(name="Next spot", value=_gap_text(st), inline=False)
         place = season.crown_place(interaction.guild_id, mode, member.id)
         if place:
             emoji, name = season.CROWNS[place]
@@ -101,10 +110,9 @@ class MMRCog(commands.Cog):
         in_top = any(r["discord_id"] == interaction.user.id for r in rows)
         if not in_top:
             pos = db.get_mode_rank_position(interaction.guild_id, interaction.user.id, mode)
-            letter = mmr.rank_for_mmr(stats["mmr"])
             embed.add_field(
                 name="Your Standing",
-                value=f"`#{pos}` **{letter}** — {stats['mmr']} MMR ({stats['wins']}W-{stats['losses']}L)",
+                value=f"`#{pos}` — **{stats['mmr']}** MMR ({stats['wins']}W-{stats['losses']}L)",
                 inline=False,
             )
         await interaction.response.send_message(embed=embed)

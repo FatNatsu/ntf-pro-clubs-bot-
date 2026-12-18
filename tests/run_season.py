@@ -40,6 +40,11 @@ async def main():
     assert db.season_place(g.id, 1, "league", 5) == 2 and db.season_place(g.id, 1, "league", 6) == 1 and db.season_place(g.id, 1, "league", 7) is None
     assert db.get_player_mode_stats(g.id, 5, "league")["wins"] == 0
     texts = [m.embeds[-1].description for m in lb.messages]
+    # no G-S+ rank letters on the leaderboard any more (18 Dec 2026): plain positions
+    import re as _re
+    assert not any(_re.search(r"\*\*(G|F|E|D|C|B|A|S|S\+)\*\*", t) for t in texts), texts
+    st = db.mode_standing(g.id, 5, "league")
+    assert st["position"] >= 1 and st["of"] >= st["position"], st
     assert all("Season 2" in t for t in texts) and sum("👑" in t for t in texts) == 2 and sum("🥈" in t for t in texts) == 2, texts
     # a season nobody played: crowns are cleared
     r = await season.run_reset(bot, g)

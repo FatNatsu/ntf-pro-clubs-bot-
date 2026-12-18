@@ -15,11 +15,12 @@ def build_leaderboard_embed(rows, highlight_id=None, title="🏆 NTF Leaderboard
         crowns[crown_id] = "👑"
     lines = []
     for i, p in enumerate(rows, start=start_rank):
-        letter = mmr.rank_for_mmr(p["mmr"])
+        # no G-S+ rank letters since 18 Dec 2026 (Founder): the leaderboard is a
+        # plain 1, 2, 3...; letters belong to the tier list (S/A/B/C/D) only
         marker = "➡️ " if highlight_id and p["discord_id"] == highlight_id else ""
         crown = f" {crowns[p['discord_id']]}" if p["discord_id"] in crowns else ""
         lines.append(
-            f"{marker}`{i:>2}.` **{letter}** — <@{p['discord_id']}>{crown} — {p['mmr']} MMR ({p['wins']}W-{p['losses']}L)"
+            f"{marker}`{i:>2}.` <@{p['discord_id']}>{crown} — **{p['mmr']}** MMR ({p['wins']}W-{p['losses']}L)"
         )
     body = "\n".join(lines) if lines else "No players tracked yet — get a session going!"
     embed = discord.Embed(
