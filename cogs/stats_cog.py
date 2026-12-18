@@ -14,7 +14,7 @@ import ui
 def _form_string(form_list):
     if not form_list:
         return "*no matches played yet*"
-    return " ".join("🟢" if r == "W" else "🔴" for r in form_list)
+    return " ".join("🟢" if r == "W" else "⚪" if r == "D" else "🔴" for r in form_list)
 
 
 def _streak_string(streak_type, count):
@@ -231,42 +231,53 @@ class StatsCog(commands.Cog):
         guild_id = interaction.guild_id
         rivals_record = db.get_club_record(guild_id, club_name, "rivals")
         league_record = db.get_club_record(guild_id, club_name, "league")
-        if sum(rivals_record.values()) == 0 and sum(league_record.values()) == 0:
+        division = ea_stats.club_division(guild_id, club_name)
+        if sum(rivals_record.values()) == 0 and sum(league_record.values()) == 0 and division is None:
             await interaction.response.send_message(
                 f"No match history found for **{club_name}** in this server yet.", ephemeral=True
             )
             return
 
-        rivals_form = db.get_club_recent_form(guild_id, club_name, "rivals", limit=10)
-        league_form = db.get_club_recent_form(guild_id, club_name, "league", limit=10)
-        rivals_streak = db.get_club_streak(guild_id, club_name, "rivals")
-        league_streak = db.get_club_streak(guild_id, club_name, "league")
-        rivals_best_run = db.get_club_best_run(guild_id, club_name, "rivals")
-        league_best_run = db.get_club_best_run(guild_id, club_name, "league")
-        top_player = db.get_club_top_player(guild_id, club_name)
-
         embed = discord.Embed(title=f"🛡️ {club_name}", color=ui.accent("neutral"))
-        embed.add_field(
-            name="⚔️ Rivals",
-            value=f"{rivals_record['wins']}W - {rivals_record['losses']}L\n{_streak_string(*rivals_streak)}\nBest run: {rivals_best_run} wins in a row",
-            inline=True,
-        )
-        embed.add_field(
-            name="🏆 League",
-            value=f"{league_record['wins']}W - {league_record['losses']}L\n{_streak_string(*league_streak)}\nBest run: {league_best_run} wins in a row",
-            inline=True,
-        )
-        embed.add_field(name="\u200b", value="\u200b", inline=True)
-        embed.add_field(name="Rivals Recent Form", value=_form_string(rivals_form), inline=True)
-        embed.add_field(name="League Recent Form", value=_form_string(league_form), inline=True)
-        embed.add_field(name="\u200b", value="\u200b", inline=True)
+        # NTF modes: only show a mode the club has actually played this season,
+        # so an unused mode doesn't sit there as "0W - 0L".
+        for mode, icon, label, record in (("rivals", "⚔️", "Rivals", rivals_record), ("league", "🏆", "NTF League", league_record)):
+            if sum(record.values()) == 0:
+                continue
+            best = db.get_club_best_run(guild_id, club_name, mode)
+            embed.add_field(
+                name=f"{icon} {label} (bot games)",
+                value=(f"{record['wins']}W - {record['losses']}L\n{_streak_string(*db.get_club_streak(guild_id, club_name, mode))}\n"
+                       f"Best run: {best} wins in a row\n**Recent form:** {_form_string(db.get_club_recent_form(guild_id, club_name, mode, limit=10))}"),
+                inline=False,
+            )
+        if division:
+            d = division
+            value = (f"{d['wins']}W - {d['draws']}D - {d['losses']}L · {d['games']} games\n"
+                     f"⚽ {d['goals_for']} scored · {d['goals_against']} conceded\n"
+                     f"**Recent form:** {_form_string(d['form'])}")
+            embed.add_field(name="🏟️ Division (EA, vs other clubs)", value=value, inline=False)
+        for kind, title in (("ntf", "📊 Player stats (EA, bot games)"), ("division", "📊 Player stats (EA, division)")):
+            leaders = ea_stats.club_leaders(guild_id, club_name, kind)
+            if not leaders:
+                continue
+            rows = []
+            if leaders["avg_rating"] is not None:
+                rows.append(f"⭐ Team avg rating: **{leaders['avg_rating']}** · {leaders['games']} games with stats")
+            for key, icon, label in (("goals", "⚽", "goals"), ("assists", "🅰️", "assists"), ("motm", "🏅", "MOTM")):
+                if leaders[key]:
+                    rows.append(f"{icon} Most {label}: <@{leaders[key]['discord_id']}> ({leaders[key]['value']})")
+            if leaders["rating"]:
+                rows.append(f"🔥 Best rating: <@{leaders['rating']['discord_id']}> ({leaders['rating']['value']} avg)")
+            embed.add_field(name=title, value="\n".join(rows) or "*no stats yet*", inline=False)
+        top_player = db.get_club_top_player(guild_id, club_name)
         if top_player:
             embed.add_field(
-                name="Top Player (both modes combined)",
+                name="⭐ Top Player (most bot-game wins)",
                 value=f"<@{top_player['player_id']}> ({top_player['wins']} wins)",
                 inline=False,
             )
-
+        embed.set_footer(text="This season. Division games come from EA's stats, sent by an admin after game nights.")
         await interaction.response.send_message(embed=embed)
 
     @club_stats.autocomplete("club_name")

@@ -1863,6 +1863,17 @@ def ea_division_rows(guild_id: int, season: int):
         ).fetchall()]
 
 
+def ea_club_division_games(guild_id: int, season: int):
+    """This season's EA division (league/playoff) games, newest first - one row
+    per game, whoever played in it."""
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT ea_match_id, played_at, kind, club_a, score_a, club_b, score_b FROM ea_matches "
+            "WHERE guild_id=? AND kind<>'friendly' AND season_number=? ORDER BY played_at DESC, ea_match_id DESC",
+            (guild_id, season),
+        ).fetchall()]
+
+
 def ea_matched_sessions(guild_id: int, ntf_match_ids):
     """ntf match id -> (session id, season session no, mode)."""
     if not ntf_match_ids:

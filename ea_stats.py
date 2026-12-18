@@ -406,6 +406,70 @@ def division_summary(guild_id: int, discord_id: int, season: int = None):
     }
 
 
+def club_division(guild_id: int, club_name: str, season: int = None):
+    """A club's EA division record this season: W/D/L, goals for and against,
+    recent form (newest first) and its top scorer among linked players.
+    None if the club has no division games this season."""
+    season = season or db.current_season(guild_id)
+    me = _key(club_name)
+    games = []
+    for g in db.ea_club_division_games(guild_id, season):
+        if _key(g["club_a"]) == me:
+            gf, ga = g["score_a"], g["score_b"]
+        elif _key(g["club_b"]) == me:
+            gf, ga = g["score_b"], g["score_a"]
+        else:
+            continue
+        games.append("W" if gf > ga else "L" if gf < ga else "D")
+        games[-1] = (games[-1], gf, ga)
+    if not games:
+        return None
+    scorers = {}
+    for r in _division_lines(guild_id, season):
+        if _key(r["club_name"]) == me and r["goals"]:
+            scorers[r["discord_id"]] = scorers.get(r["discord_id"], 0) + r["goals"]
+    top = max(scorers.items(), key=lambda kv: kv[1]) if scorers else None
+    return {
+        "games": len(games),
+        "wins": sum(g[0] == "W" for g in games), "draws": sum(g[0] == "D" for g in games),
+        "losses": sum(g[0] == "L" for g in games),
+        "goals_for": sum(g[1] for g in games), "goals_against": sum(g[2] for g in games),
+        "form": [g[0] for g in games[:10]],
+        "top_scorer": {"discord_id": top[0], "goals": top[1]} if top else None,
+    }
+
+
+def club_leaders(guild_id: int, club_name: str, kind: str = "ntf", season: int = None):
+    """A club's EA stat leaders this season among linked players who played
+    for it: goals, assists, Man of the Match, and best average rating (at
+    least 3 games). Also the club's games-with-stats count and average rating.
+    None if nothing is recorded."""
+    me = _key(club_name)
+    lines = [r for r in _lines(guild_id, season, kind) if _key(r["club_name"]) == me]
+    if not lines:
+        return None
+    per = {}
+    for r in lines:
+        t = per.setdefault(r["discord_id"], {"goals": 0, "assists": 0, "motm": 0, "ratings": []})
+        t["goals"] += r["goals"]; t["assists"] += r["assists"]; t["motm"] += r["mom"]
+        if r["rating"] is not None:
+            t["ratings"].append(r["rating"])
+
+    def best(stat):
+        who = max(per, key=lambda d: (per[d][stat], -d))
+        return {"discord_id": who, "value": per[who][stat]} if per[who][stat] > 0 else None
+
+    rated = {d: sum(t["ratings"]) / len(t["ratings"]) for d, t in per.items() if len(t["ratings"]) >= 3}
+    top_rated = max(rated, key=lambda d: (rated[d], -d)) if rated else None
+    ratings = [r["rating"] for r in lines if r["rating"] is not None]
+    return {
+        "players": len(per), "games": len({r["ea_match_id"] for r in lines}),
+        "avg_rating": round(sum(ratings) / len(ratings), 1) if ratings else None,
+        "goals": best("goals"), "assists": best("assists"), "motm": best("motm"),
+        "rating": {"discord_id": top_rated, "value": round(rated[top_rated], 1)} if top_rated else None,
+    }
+
+
 def playmaker(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf"):
     """Most assists this season - in NTF games (default) or division games.
     Ties: goals, then assists per game."""
