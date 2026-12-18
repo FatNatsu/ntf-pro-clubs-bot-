@@ -106,9 +106,10 @@ class EACog(commands.Cog):
             "2. Right-click your bookmarks bar → **Add page**.\n"
             "3. Name: **Send to NTF**. URL: paste. Save.\n\n"
             "**After each game night:** click **Send to NTF** (it opens your club's EA page), then click it again "
-            "on that page. It reads every club's friendlies, division league and playoff pages and NTF confirms in the "
-            "inbox channel. (If EA won't let it read them all at once, it opens each page in turn: click it once more "
-            "on each.)\n\n"
+            "on that page. It reads every club's friendlies, division league and playoff pages. If it can send them to "
+            "Discord, NTF confirms in the inbox channel. EA's page usually blocks that, so instead it saves one file "
+            "(check Downloads): run `/ea_import` and attach it. On a phone, run the bookmark by typing **Send to NTF** "
+            "in Chrome's address bar and tapping the ⭐ suggestion.\n\n"
             "Changing clubs later: run `/ea_setup` again and replace the bookmark with the new file.\n\n"
             "⚠️ The file is your private link to the inbox. Don't share it. Running `/ea_setup` again keeps the same link."
         )

@@ -335,7 +335,10 @@ for the member linked to that EA name who played that NTF game.
   division playoffs). Turn on **Message Content
   Intent** in the Developer Portal too (the bot starts without it if it's off).
 - After a game night: click **Send to NTF** (it opens the club's EA page), then
-  click it again on that page. NTF confirms in the inbox. The admin log reminds
+  click it again on that page. EA's page blocks sending to Discord, so it
+  saves one file of every club's games; run `/ea_import` and attach it. On a
+  phone, run the bookmark by typing its name in Chrome's address bar and
+  tapping the ⭐ suggestion. The admin log reminds
   you when a session ends. `/ea_import` takes a saved copy of the page instead.
 - `/link_ea ea_name` — players link their EA name. If it's taken they're told,
   and admins get a note; admins fix it with `/link_ea ea_name member:@them`,

@@ -486,7 +486,9 @@ def bookmarklet(webhook_url: str, clubs, platform, bot_id: int) -> str:
     browser opening them, as if each were opened by hand), tags each game with
     its kind, and sends them to the hidden inbox channel as one file,
     mentioning the bot so it's always read. If EA won't let it read the other
-    pages, it sends this one and opens the next for another click instead."""
+    pages, it sends this one and opens the next for another click instead. If
+    the page won't let it send to Discord at all, it saves the games as a file
+    to upload with /ea_import (works on a phone too)."""
     ids = club_ids(clubs)
     pages = [(c, k, ea_url(c, platform, k)) for c in ids for k in KINDS]
     keys = [f"{c}|{PAGE_TYPES[k]}" for c, k, _ in pages]
@@ -501,22 +503,27 @@ def bookmarklet(webhook_url: str, clubs, platform, bot_id: int) -> str:
         "return Array.isArray(d)?d.map(g=>Object.assign(g,{_ntf_kind:T[type]})):null}catch(e){return null}};"
         "const mine=read((document.querySelector('pre')||document.body).innerText,here.get('matchType'));"
         "if(!mine){alert('NTF: no stats on this page yet. Reload it, then click Send to NTF again.');return}"
+        "const save=all=>{const a=document.createElement('a');"
+        "a.href=URL.createObjectURL(new Blob([JSON.stringify(all)],{type:'application/json'}));"
+        "a.download='ntf_ea_stats_'+Date.now()+'.json';document.body.appendChild(a);a.click();a.remove()};"
         "const send=(games,done)=>{const seen={},all=games.filter(g=>g&&!seen[g.matchId]&&(seen[g.matchId]=1));"
-        "if(!all.length){done();return}"
+        "if(!all.length){done(false);return}"
         "const f=new FormData();"
         f"f.append('payload_json',JSON.stringify({{content:'<@{bot_id}> EA stats: '+all.length+' games',allowed_mentions:{{users:['{bot_id}']}}}}));"
         "f.append('files[0]',new Blob([JSON.stringify(all)],{type:'application/json'}),'ea_matches.json');"
-        "fetch(W,{method:'POST',body:f,mode:'no-cors'}).then(done)"
-        ".catch(()=>alert('NTF: could not send. Press Ctrl+S to save this page, then use /ea_import in Discord.'))};"
-        "const finish=()=>{try{sessionStorage.removeItem(K)}catch(e){}alert('NTF: sent everything. NTF will confirm in Discord.')};"
+        "fetch(W,{method:'POST',body:f,mode:'no-cors'}).then(()=>done(false))"
+        ".catch(()=>{save(all);done(true)})};"
+        "const finish=saved=>{try{sessionStorage.removeItem(K)}catch(e){}alert(saved?"
+        "'NTF: this page won\\'t let the button send to Discord, so the stats were saved as a file (check Downloads). "
+        "In Discord, use /ea_import and attach that file.':'NTF: sent everything. NTF will confirm in Discord.')};"
         "const others=P.map((p,i)=>[p,U[i]]).filter(x=>x[0]!==cur);"
         "Promise.all(others.map(([p,u])=>fetch(u,{credentials:'include'}).then(r=>r.ok?r.text():Promise.reject())"
         ".then(t=>read(t,p.split('|')[1])||Promise.reject())))"
         ".then(lists=>send([].concat(mine,...lists),finish))"
         ".catch(()=>{let done=[];try{done=JSON.parse(sessionStorage.getItem(K)||'[]')}catch(e){}"
         "if(!done.includes(cur))done.push(cur);const left=P.filter(p=>!done.includes(p));"
-        "send(mine,()=>{if(!left.length){finish();return}try{sessionStorage.setItem(K,JSON.stringify(done))}catch(e){}"
-        "alert('NTF: sent page '+done.length+' of '+P.length+'. Click Send to NTF again on the next page.');"
+        "send(mine,saved=>{if(!left.length){finish(saved);return}try{sessionStorage.setItem(K,JSON.stringify(done))}catch(e){}"
+        "alert('NTF: '+(saved?'saved (as a file, for /ea_import)':'sent')+' page '+done.length+' of '+P.length+'. Click Send to NTF again on the next page.');"
         "location.href=U[P.indexOf(left[0])]})})"
         "})()"
     )
