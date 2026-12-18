@@ -29,16 +29,22 @@ async def main():
     await leaderboard_utils.refresh_leaderboard_channel(bot, g)
     assert "Season 1" in lb.messages[0].embeds[-1].description and "👑" not in lb.messages[0].embeds[-1].description
     r = await season.run_reset(bot, g)
-    assert r["ended"] == 1 and r["crowns"]["league"]["discord_id"] == 5 and r["crowns"]["rivals"]["discord_id"] == 7, r
+    # top 3 on the leaderboard by MMR (Founder, 18 Dec 2026) - not most wins: 6 beats 5's 9 wins on MMR; the fake bot never counts
+    assert r["ended"] == 1 and [p["discord_id"] for p in r["podium"]["league"]] == [6, 5], r
+    assert [p["discord_id"] for p in r["podium"]["rivals"]] == [6, 7] and r["crowns"]["league"]["discord_id"] == 6, r
     ae = arch.messages[-1].embeds[-1]
-    assert "Season 1 Ended" in ae.title and any("Golden Crown" in f[0] and "<@5>" in f[1] for f in ae.fields), ae.fields
-    assert season.info(g.id)["number"] == 2 and season.crown_holder(g.id, "league") == 5 and season.crown_holder(g.id, "rivals") == 7
+    league_field = dict(ae.fields)["🏆 League — top 3 on the leaderboard"]
+    assert "Season 1 Ended" in ae.title and "👑 **Golden Crown** — <@6>" in league_field and "🥈 **Silver Medal** — <@5>" in league_field, ae.fields
+    assert season.info(g.id)["number"] == 2 and season.crown_holder(g.id, "league") == 6 and season.crown_holder(g.id, "league", 2) == 5
+    assert season.crown_holder(g.id, "league", 3) is None and season.crown_place(g.id, "rivals", 7) == 2
+    assert db.season_place(g.id, 1, "league", 5) == 2 and db.season_place(g.id, 1, "league", 6) == 1 and db.season_place(g.id, 1, "league", 7) is None
     assert db.get_player_mode_stats(g.id, 5, "league")["wins"] == 0
     texts = [m.embeds[-1].description for m in lb.messages]
-    assert all("Season 2" in t for t in texts) and sum("👑" in t for t in texts) == 2, texts
+    assert all("Season 2" in t for t in texts) and sum("👑" in t for t in texts) == 2 and sum("🥈" in t for t in texts) == 2, texts
     # a season nobody played: crowns are cleared
     r = await season.run_reset(bot, g)
     assert r["ended"] == 2 and r["crowns"] == {"rivals": None, "league": None} and season.crown_holder(g.id, "league") is None
+    assert season.crown_holder(g.id, "league", 2) is None and season.crown_marks(g.id, "rivals") == {}
     # a live session blocks the reset
     bot.cogs = {"SessionCog": types.SimpleNamespace(active_sessions={1: {"guild_id": g.id}})}
     assert await season.run_reset(bot, g) is None and season.info(g.id)["number"] == 3

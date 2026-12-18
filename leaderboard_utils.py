@@ -6,14 +6,18 @@ import ui
 
 
 def build_leaderboard_embed(rows, highlight_id=None, title="🏆 NTF Leaderboard", start_rank=1, colour=None,
-                            crown_id=None, header=None):
-    """crown_id: last season's Golden Crown winner in this mode - gets a 👑
-    by their name. header: a line shown above the table (the season countdown)."""
+                            crown_id=None, header=None, crowns=None):
+    """crowns: discord_id -> 👑 / 🥈 / 🥉 for last season's crown holders in
+    this mode (crown_id alone marks just a 👑). header: a line shown above the
+    table (the season countdown)."""
+    crowns = dict(crowns or {})
+    if crown_id and crown_id not in crowns:
+        crowns[crown_id] = "👑"
     lines = []
     for i, p in enumerate(rows, start=start_rank):
         letter = mmr.rank_for_mmr(p["mmr"])
         marker = "➡️ " if highlight_id and p["discord_id"] == highlight_id else ""
-        crown = " 👑" if crown_id and p["discord_id"] == crown_id else ""
+        crown = f" {crowns[p['discord_id']]}" if p["discord_id"] in crowns else ""
         lines.append(
             f"{marker}`{i:>2}.` **{letter}** — <@{p['discord_id']}>{crown} — {p['mmr']} MMR ({p['wins']}W-{p['losses']}L)"
         )
@@ -34,9 +38,9 @@ async def _refresh_one_mode_leaderboard(guild: discord.Guild, channel: discord.T
     import season  # here, not at the top: season.py imports this module
     embed = build_leaderboard_embed(
         rows, title=f"🏆 NTF {mode.title()} Leaderboard", colour=ui.accent(mode),
-        crown_id=season.crown_holder(guild.id, mode), header=season.countdown_line(guild.id),
+        crowns=season.crown_marks(guild.id, mode), header=season.countdown_line(guild.id),
     )
-    embed.set_footer(text=f"👑 = last season's Golden Crown (most wins) · /leaderboard mode:{mode} shows your own rank")
+    embed.set_footer(text=f"👑 Golden Crown · 🥈 Silver · 🥉 Bronze = last season's top 3 · /leaderboard mode:{mode} shows your own rank")
 
     message_id_key = f"leaderboard_message_id_{mode}"
     message = None

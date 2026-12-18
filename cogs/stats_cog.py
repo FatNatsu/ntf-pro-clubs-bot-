@@ -87,15 +87,16 @@ def build_profile_embed(guild_id: int, member, season_no: int = None):
         streak = db.get_player_streak(guild_id, member.id, key, season=which)
         if past:
             stats = db.season_record(guild_id, season_no, member.id, key)
-            crowned = db.season_crown(guild_id, season_no, key) == member.id
-            crown = f"\n👑 Golden Crown — most wins in Season {season_no}" if crowned else ""
+            place = db.season_place(guild_id, season_no, key, member.id)
+            crown = "\n" + season.crown_line(place, key, season_no) if place else ""
             if not stats:
                 embed.add_field(name=label, value="*Didn't play this mode that season*" + crown, inline=False)
                 continue
             top = f"**{mmr.rank_for_mmr(stats['mmr'])}** · {stats['mmr']} MMR · {stats['wins']}W - {stats['losses']}L (final)"
         else:
             stats = db.get_player_mode_stats(guild_id, member.id, key)
-            crown = "\n👑 Golden Crown — most wins last season" if season.crown_holder(guild_id, key) == member.id else ""
+            place = season.crown_place(guild_id, key, member.id)
+            crown = "\n" + season.crown_line(place, key) if place else ""
             top = (
                 f"**{mmr.rank_for_mmr(stats['mmr'])}** · {stats['mmr']} MMR · {stats['wins']}W - {stats['losses']}L\n"
                 f"{mmr.rank_progress_bar(stats['mmr'])}"

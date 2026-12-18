@@ -55,13 +55,15 @@ async def main():
     now = SC.build_profile_embed(g.id, me)
     assert "Season 2" in now.description
     league = dict(now.fields)["🏆 League"]
-    assert "0W - 1L" in league and "most wins last season" in league   # last season's crown still shows
+    assert "0W - 1L" in league and "👑 Golden Crown — 1st on the League leaderboard last season" in league, league   # last season's crown still shows
     assert "This season" in dict(now.fields)
 
     old = SC.build_profile_embed(g.id, me, 1)
     assert "Season 1" in old.description and "ended" in old.description
     league = dict(old.fields)["🏆 League"]
-    assert "3W - 1L (final)" in league and "👑 Golden Crown — most wins in Season 1" in league, league
+    assert "3W - 1L (final)" in league and "👑 Golden Crown — 1st on the League leaderboard in Season 1" in league, league
+    mate_old = dict(SC.build_profile_embed(g.id, mate, 1).fields)["🏆 League"]
+    assert "🥈 Silver Medal — 2nd on the League leaderboard in Season 1" in mate_old, mate_old
     assert "Didn't play" in dict(old.fields)["⚔️ Rivals"]
     assert "<@2>" in dict(old.fields)["Season 1"]          # season 1 highlights come from season 1's games
 

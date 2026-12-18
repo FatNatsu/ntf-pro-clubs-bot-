@@ -295,7 +295,7 @@ process without interfering with each other.
 - The 5-minute League auto-close timer starts on the *first* person readying
   up for League, not from when the panel was posted.
 
-## Seasons, the countdown and the Golden Crown
+## Seasons, the countdown, the Golden Crown and medals
 
 - A season lasts `SEASON_LENGTH_DAYS` (30) days from its start. The clock
   starts by itself the first time the bot sees a server that has run
@@ -307,9 +307,13 @@ process without interfering with each other.
 - When the countdown runs out the bot resets the season by itself. If a
   session is live it waits and tries again every 10 minutes.
   `/season_reset` still works and ends the season early.
-- **Golden Crown:** at each reset, the player with the most wins in each
-  mode (ties: fewer losses, then higher MMR) is named in the season archive
-  and carries a 👑 on the leaderboard and in `/rank` for the next season.
+- **Golden Crown and medals:** at each reset, the top 3 on each mode's
+  leaderboard (highest MMR among players who played; ties: more wins, then
+  fewer losses) get the 👑 Golden Crown (1st), 🥈 Silver Medal (2nd) and
+  🥉 Bronze Medal (3rd). They're named in the season archive, carry their
+  mark on the leaderboard, in `/rank` and on profiles for the next season,
+  and stay in that season's profile history. (Before 18 Dec 2026 the crown
+  went to the most wins; those seasons keep their winner.)
 - **Each season keeps its own history.** The reset puts MMR and records back
   to the start, but every session, match and club result stays saved under
   its season, along with every player's final record and the Golden Crown

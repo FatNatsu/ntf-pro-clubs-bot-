@@ -159,6 +159,15 @@ CREATE TABLE IF NOT EXISTS bot_mutes (
 );
 
 -- The Golden Crown winner of every season, per mode.
+CREATE TABLE IF NOT EXISTS season_podium (
+    guild_id        INTEGER NOT NULL,
+    season_number   INTEGER NOT NULL,
+    mode            TEXT NOT NULL,
+    place           INTEGER NOT NULL,
+    discord_id      INTEGER NOT NULL,
+    PRIMARY KEY (guild_id, season_number, mode, place)
+);
+
 CREATE TABLE IF NOT EXISTS season_crowns (
     guild_id        INTEGER NOT NULL,
     season_number   INTEGER NOT NULL,
@@ -277,7 +286,9 @@ def init_db():
                 conn.execute(f"ALTER TABLE player_mode_stats ADD COLUMN {column}")
             except sqlite3.OperationalError:
                 pass  # column already exists
-        for column in ("season_number INTEGER", "season_warned INTEGER", "crown_rivals_id INTEGER", "crown_league_id INTEGER"):
+        for column in ("season_number INTEGER", "season_warned INTEGER", "crown_rivals_id INTEGER", "crown_league_id INTEGER",
+                       "crown_rivals_2_id INTEGER", "crown_league_2_id INTEGER",
+                       "crown_rivals_3_id INTEGER", "crown_league_3_id INTEGER"):
             try:
                 conn.execute(f"ALTER TABLE guild_config ADD COLUMN {column}")
             except sqlite3.OperationalError:
@@ -692,6 +703,20 @@ def get_mode_rank_position(guild_id: int, discord_id: int, mode: str):
         return None
 
 
+def season_podium(guild_id: int, mode: str):
+    """The crowns (Founder decision, 18 Dec 2026): the top 3 on this mode's
+    leaderboard right now - highest MMR, among real players who played at
+    least one game. Ties: more wins, then fewer losses. Up to 3 dicts of
+    {discord_id, mmr, wins, losses}, 1st first."""
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT discord_id, mmr, wins, losses FROM player_mode_stats "
+            "WHERE guild_id=? AND mode=? AND discord_id>0 AND wins + losses > 0 "
+            "ORDER BY mmr DESC, wins DESC, losses ASC, discord_id ASC LIMIT 3",
+            (guild_id, mode),
+        ).fetchall()]
+
+
 def most_wins(guild_id: int, mode: str):
     """The Golden Crown: the real player with the most wins in this mode
     right now (ties: fewer losses, then higher MMR). None if nobody has won
@@ -784,7 +809,7 @@ def reset_club_records(guild_id: int, mode: str):
         ).fetchone()[0]
 
 
-def archive_season(guild_id: int, season: int, crowns: dict):
+def archive_season(guild_id: int, season: int, crowns: dict, podium: dict = None):
     """Saves every player's end-of-season record (per mode, players who
     played at least one game) and the Golden Crown winners, before the
     season reset puts visible stats back to the start. Safe to run twice."""
@@ -800,6 +825,12 @@ def archive_season(guild_id: int, season: int, crowns: dict):
                 "INSERT OR REPLACE INTO season_crowns (guild_id, season_number, mode, discord_id) VALUES (?, ?, ?, ?)",
                 (guild_id, season, mode, discord_id),
             )
+        for mode, ids in (podium or {}).items():
+            for place, discord_id in enumerate(ids, start=1):
+                conn.execute(
+                    "INSERT OR REPLACE INTO season_podium (guild_id, season_number, mode, place, discord_id) VALUES (?, ?, ?, ?, ?)",
+                    (guild_id, season, mode, place, discord_id),
+                )
 
 
 def past_seasons(guild_id: int, discord_id: int = None) -> list:
@@ -825,6 +856,25 @@ def season_record(guild_id: int, season: int, discord_id: int, mode: str):
             (guild_id, season, discord_id, mode),
         ).fetchone()
         return dict(row) if row else None
+
+
+def season_place(guild_id: int, season: int, mode: str, discord_id: int):
+    """1, 2 or 3 if this player won that season's Golden, Silver or Bronze
+    Crown in this mode, else None. Seasons ended before the podium existed
+    only have the Golden Crown."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT place FROM season_podium WHERE guild_id=? AND season_number=? AND mode=? AND discord_id=?",
+            (guild_id, season, mode, discord_id),
+        ).fetchone()
+        if row:
+            return row[0]
+        has_podium = conn.execute(
+            "SELECT 1 FROM season_podium WHERE guild_id=? AND season_number=? AND mode=?", (guild_id, season, mode)
+        ).fetchone()
+    if not has_podium and season_crown(guild_id, season, mode) == discord_id:
+        return 1
+    return None
 
 
 def season_crown(guild_id: int, season: int, mode: str):

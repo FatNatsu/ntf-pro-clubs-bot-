@@ -38,7 +38,7 @@ class LeaderboardPaginatorView(discord.ui.View):
         embed = leaderboard_utils.build_leaderboard_embed(
             rows, highlight_id=self.highlight_id, title=title,
             start_rank=self.page * LEADERBOARD_PAGE_SIZE + 1,
-            crown_id=season.crown_holder(self.guild_id, self.mode),
+            crowns=season.crown_marks(self.guild_id, self.mode),
         )
         total_pages = max(1, (total + LEADERBOARD_PAGE_SIZE - 1) // LEADERBOARD_PAGE_SIZE)
         embed.set_footer(text=f"Page {self.page + 1}/{total_pages} — {total} tracked {self.mode} player(s) in this server")
@@ -73,8 +73,10 @@ class MMRCog(commands.Cog):
         embed.add_field(name="MMR", value=str(stats["mmr"]), inline=True)
         embed.add_field(name="Record", value=f"{stats['wins']}W - {stats['losses']}L", inline=True)
         embed.add_field(name="Progress", value=mmr.rank_progress_bar(stats["mmr"]), inline=False)
-        if season.crown_holder(interaction.guild_id, mode) == member.id:
-            embed.add_field(name="👑 Golden Crown", value=f"Most {mode.title()} wins last season", inline=False)
+        place = season.crown_place(interaction.guild_id, mode, member.id)
+        if place:
+            emoji, name = season.CROWNS[place]
+            embed.add_field(name=f"{emoji} {name}", value=f"{season.PLACE_WORDS[place]} on the {mode.title()} leaderboard last season", inline=False)
         if p["is_captain"]:
             embed.set_footer(text="🎖️ Whitelisted captain")
         await interaction.response.send_message(embed=embed)
@@ -91,7 +93,7 @@ class MMRCog(commands.Cog):
         rows = db.mode_leaderboard(interaction.guild_id, mode, 10)
         embed = leaderboard_utils.build_leaderboard_embed(
             rows, highlight_id=interaction.user.id, title=f"🏆 NTF {mode.title()} Leaderboard",
-            crown_id=season.crown_holder(interaction.guild_id, mode), header=season.countdown_line(interaction.guild_id),
+            crowns=season.crown_marks(interaction.guild_id, mode), header=season.countdown_line(interaction.guild_id),
         )
 
         db.ensure_player(interaction.guild_id, interaction.user.id, interaction.user.display_name)

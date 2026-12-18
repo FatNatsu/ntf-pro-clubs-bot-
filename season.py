@@ -79,10 +79,43 @@ def countdown_line(guild_id: int):
     return f"**Season {season['number']}** · ends <t:{stamp}:D> (<t:{stamp}:R>)"
 
 
-def crown_holder(guild_id: int, mode: str):
-    """discord_id of last season's Golden Crown winner in this mode, or None."""
+# Last season's top 3 on each leaderboard (Founder, 18 Dec 2026): the crown is
+# for 1st only; 2nd and 3rd get medals.
+CROWNS = {1: ("👑", "Golden Crown"), 2: ("🥈", "Silver Medal"), 3: ("🥉", "Bronze Medal")}
+PLACE_WORDS = {1: "1st", 2: "2nd", 3: "3rd"}
+
+
+def _crown_key(mode: str, place: int) -> str:
+    return f"crown_{mode}_id" if place == 1 else f"crown_{mode}_{place}_id"
+
+
+def crown_holder(guild_id: int, mode: str, place: int = 1):
+    """discord_id of last season's Golden (1), Silver (2) or Bronze (3)
+    Crown winner in this mode, or None."""
     cfg = db.get_guild_config(guild_id) or {}
-    return cfg.get(f"crown_{mode}_id")
+    return cfg.get(_crown_key(mode, place))
+
+
+def crown_place(guild_id: int, mode: str, discord_id: int):
+    """1, 2 or 3 if this player holds a crown from last season in this mode."""
+    cfg = db.get_guild_config(guild_id) or {}
+    for place in CROWNS:
+        if discord_id and cfg.get(_crown_key(mode, place)) == discord_id:
+            return place
+    return None
+
+
+def crown_marks(guild_id: int, mode: str) -> dict:
+    """discord_id -> 👑 / 🥈 / 🥉 for last season's crown holders in this mode."""
+    cfg = db.get_guild_config(guild_id) or {}
+    return {cfg[_crown_key(mode, p)]: CROWNS[p][0] for p in CROWNS if cfg.get(_crown_key(mode, p))}
+
+
+def crown_line(place: int, mode: str, season_no=None) -> str:
+    """"👑 Golden Crown — 1st on the Rivals leaderboard last season"."""
+    emoji, name = CROWNS[place]
+    when = f"in Season {season_no}" if season_no else "last season"
+    return f"{emoji} {name} — {PLACE_WORDS[place]} on the {mode.title()} leaderboard {when}"
 
 
 async def run_reset(bot, guild: discord.Guild, expected_number: int = None):
@@ -121,23 +154,20 @@ async def _run_reset_locked(bot, guild: discord.Guild, expected_number):
         log.exception("backup before the season %s reset failed in guild %s - resetting anyway", number, guild_id)
         await alerts.notify_admins(guild, f"⚠️ The backup before the Season {number} reset failed. The reset went ahead; check the server's disk space.")
 
-    # the Golden Crown: most wins this season, one per mode
-    crowns = {}
-    for mode, _emoji in MODES:
-        winner = db.most_wins(guild_id, mode)
-        crowns[mode] = winner
+    # this season's top 3 on each leaderboard: Golden Crown, Silver and Bronze Medal
+    podium = {mode: db.season_podium(guild_id, mode) for mode, _emoji in MODES}
+    crowns = {mode: (podium[mode][0] if podium[mode] else None) for mode, _emoji in MODES}
 
     archive_id = cfg.get("season_archive_channel_id")
     archive_channel = guild.get_channel(archive_id) if archive_id else None
     if archive_channel:
         embed = discord.Embed(title=f"🏅 Season {number} Ended — Rivals & League Reset", color=ui.accent("neutral"))
         for mode, emoji in MODES:
-            winner = crowns[mode]
-            crown_text = (
-                f"<@{winner['discord_id']}> — {winner['wins']} wins ({winner['wins']}W-{winner['losses']}L)"
-                if winner else "*nobody won a game*"
-            )
-            embed.add_field(name=f"👑 {mode.title()} Golden Crown — most wins", value=crown_text, inline=False)
+            crown_lines = [
+                f"{CROWNS[place][0]} **{CROWNS[place][1]}** — <@{p['discord_id']}> — {p['mmr']} MMR ({p['wins']}W-{p['losses']}L)"
+                for place, p in enumerate(podium[mode], start=1)
+            ] or ["*nobody played a game*"]
+            embed.add_field(name=f"{emoji} {mode.title()} — top 3 on the leaderboard", value="\n".join(crown_lines), inline=False)
             top5 = db.mode_leaderboard(guild_id, mode, limit=5)
             lines = [
                 f"`{i}.` **{mmr.rank_for_mmr(p['mmr'])}** — <@{p['discord_id']}> — {p['mmr']} MMR ({p['wins']}W-{p['losses']}L)"
@@ -152,7 +182,8 @@ async def _run_reset_locked(bot, guild: discord.Guild, expected_number):
             await alerts.notify_admins(guild, f"⚠️ Season {number} ended but its archive post failed. Its final records are saved (Season menu on profiles).")
 
     # this season's final records and crowns are kept for the profile Season menu
-    db.archive_season(guild_id, number, {mode: (crowns[mode]["discord_id"] if crowns[mode] else None) for mode, _e in MODES})
+    db.archive_season(guild_id, number, {mode: (crowns[mode]["discord_id"] if crowns[mode] else None) for mode, _e in MODES},
+                      {mode: [p["discord_id"] for p in podium[mode]] for mode, _e in MODES})
 
     clubs_reset = 0
     for mode, _emoji in MODES:
@@ -164,8 +195,8 @@ async def _run_reset_locked(bot, guild: discord.Guild, expected_number):
         guild_id,
         season_number=number + 1,
         season_warned=0,
-        crown_rivals_id=crowns["rivals"]["discord_id"] if crowns["rivals"] else None,
-        crown_league_id=crowns["league"]["discord_id"] if crowns["league"] else None,
+        **{_crown_key(mode, place): (podium[mode][place - 1]["discord_id"] if len(podium[mode]) >= place else None)
+           for mode, _e in MODES for place in CROWNS},
     )
 
     # session-history starts empty for the new season too; the season
@@ -185,4 +216,4 @@ async def _run_reset_locked(bot, guild: discord.Guild, expected_number):
         asyncio.create_task(_clear_history())
 
     await leaderboard_utils.refresh_leaderboard_channel(bot, guild)
-    return {"ended": number, "clubs_reset": clubs_reset, "sessions_removed": sessions_removed, "crowns": crowns}
+    return {"ended": number, "clubs_reset": clubs_reset, "sessions_removed": sessions_removed, "crowns": crowns, "podium": podium}
