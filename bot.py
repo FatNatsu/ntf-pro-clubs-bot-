@@ -25,6 +25,10 @@ alerts.install()  # keeps the last errors for /ntf_status
 INTENTS = discord.Intents.default()
 INTENTS.members = True         # needed to resolve display names / look up members
 INTENTS.voice_states = True    # needed to know who's already in voice before we move them
+# Lets NTF read the EA stats the "Send to NTF" button posts. It has to be
+# switched on in the Discord Developer Portal too; if it isn't, the bot starts
+# without it (see main) and the button still works because its posts mention NTF.
+INTENTS.message_content = True
 
 EXTENSIONS = [
     "cogs.admin_cog",
@@ -33,6 +37,7 @@ EXTENSIONS = [
     "cogs.queue_cog",
     "cogs.session_cog",
     "cogs.season_cog",
+    "cogs.ea_cog",
 ]
 
 
@@ -81,7 +86,14 @@ def main():
             "No bot token configured. Set the DISCORD_BOT_TOKEN environment variable "
             "(see README.md) before running bot.py."
         )
-    bot.run(config.DISCORD_TOKEN)
+    try:
+        bot.run(config.DISCORD_TOKEN)
+    except discord.PrivilegedIntentsRequired:
+        # Message Content Intent isn't switched on in the Developer Portal:
+        # run without it rather than not at all.
+        log.warning("Message Content Intent is off in the Discord Developer Portal - starting without it")
+        INTENTS.message_content = False
+        NTFBot().run(config.DISCORD_TOKEN)
 
 
 if __name__ == "__main__":

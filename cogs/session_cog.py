@@ -10,6 +10,7 @@ from discord.ext import commands
 import alerts
 import config
 import database as db
+import ea_stats
 import mmr
 import team_balance
 import voice_utils
@@ -2414,6 +2415,28 @@ class SessionCog(commands.Cog):
         except discord.HTTPException:
             pass
 
+    async def _ea_reminder(self, guild, state, session_id):
+        """After a real session with at least one result, reminds admins to
+        send the night's EA stats (only once EA stats are set up). Best-effort."""
+        if state.get("is_test") or not state.get("admin_log_channel_id"):
+            return
+        cfg = db.get_guild_config(guild.id) or {}
+        if not cfg.get("ea_club_id"):
+            return
+        if not any(m["status"] == "reported" for m in db.get_matches_for_session(session_id)):
+            return
+        channel = guild.get_channel(state["admin_log_channel_id"])
+        if channel is None:
+            return
+        url = ea_stats.ea_url(cfg["ea_club_id"], cfg.get("ea_platform"))
+        try:
+            await channel.send(
+                f"📊 Session over — send tonight's EA stats: open [your club's EA page](<{url}>) on your PC "
+                "and click **Send to NTF**. (No rush: it still works tomorrow.)"
+            )
+        except discord.HTTPException:
+            pass
+
     async def _post_round(self, guild, session_id, round_no):
         state = self.active_sessions[session_id]
         matches = [m for m in db.get_matches_for_session(session_id) if m["round_no"] == round_no]
@@ -3401,6 +3424,7 @@ class SessionCog(commands.Cog):
                 pass
 
         guild_id = state["guild_id"]
+        await self._ea_reminder(guild, state, session_id)
 
         db.end_session(session_id)
         self.active_sessions.pop(session_id, None)

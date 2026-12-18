@@ -5,6 +5,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import database as db
+import ea_stats
 import mmr
 import season
 import ui
@@ -22,6 +23,27 @@ def _streak_string(streak_type, count):
     if streak_type == "W":
         return f"🔥 {count}-game win streak"
     return f"❄️ {count}-game loss streak"
+
+
+def _ea_line(guild_id: int, discord_id: int, season_no: int = None):
+    """Goals, assists and rating from EA, for games matched to NTF results.
+    Only shown once the player has linked an EA name or has counted games."""
+    try:
+        s = ea_stats.player_summary(guild_id, discord_id, season_no)
+    except Exception:
+        return None
+    if s:
+        extras = []
+        if s["motm"]:
+            extras.append(f"🏅 {s['motm']} MOTM")
+        if s["clean_sheets"]:
+            extras.append(f"🧤 {s['clean_sheets']} clean sheets")
+        rating = f"⭐ {s['avg_rating']:.1f} avg rating · " if s["avg_rating"] is not None else ""
+        return (f"{rating}⚽ {s['goals']} goals · 🅰️ {s['assists']} assists · {s['games']} games"
+                + ("\n" + " · ".join(extras) if extras else ""))
+    if season_no is None and not any(l["discord_id"] == discord_id for l in db.ea_get_links(guild_id)):
+        return "*Link your EA name with `/link_ea` to show your goals, assists and ratings here.*"
+    return None
 
 
 def build_profile_embed(guild_id: int, member, season_no: int = None):
@@ -84,6 +106,9 @@ def build_profile_embed(guild_id: int, member, season_no: int = None):
         else "😈 **Rival:** *no losses yet*",
     ]
     embed.add_field(name=f"Season {season_no}" if past else "This season", value="\n".join(highlights), inline=False)
+    ea_line = _ea_line(guild_id, member.id, season_no if past else None)
+    if ea_line:
+        embed.add_field(name="📊 EA stats (NTF friendlies)", value=ea_line, inline=False)
     if p and p["is_captain"]:
         embed.set_footer(text="🎖️ Whitelisted captain")
     return embed

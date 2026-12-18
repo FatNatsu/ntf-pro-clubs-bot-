@@ -320,6 +320,27 @@ process without interfering with each other.
   season to see that season's final rank, MMR, W-L, form, crown and
   highlights (best club, teammates, rival).
 
+## EA friendly stats (goals, assists, ratings)
+
+EA refuses requests from servers and from programs, so the bot never asks EA
+itself. An admin sends the club's EA page from their own browser after a game
+night, and NTF matches each EA game to the NTF result it belongs to (same two
+clubs, same score, reported soon after). Only matched games count, and only
+for the member linked to that EA name who played that NTF game.
+
+- `/ea_setup club_id:<id>` (admin, once) — makes the hidden `#ea-stats-inbox`
+  channel and gives you the **Send to NTF** bookmark. Turn on **Message Content
+  Intent** in the Developer Portal too (the bot starts without it if it's off).
+- After a game night: click **Send to NTF** (it opens the club's EA page), then
+  click it again on that page. NTF confirms in the inbox. The admin log reminds
+  you when a session ends. `/ea_import` takes a saved copy of the page instead.
+- `/link_ea ea_name` — players link their EA name (admins can link anyone).
+  `/unlink_ea` removes it.
+- `/player_stats` shows goals, assists, average rating, MOTM and clean sheets.
+- `/golden_boot` — most goals this season (ties: assists, then goals per game).
+- `/tier_list` — S to D, 5+ counted games, ratings compared within each
+  position so defenders and keepers are judged fairly.
+
 ## Hidden MMR (admins only)
 
 Every player has a second rating per mode that seasons never reset. It moves

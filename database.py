@@ -166,6 +166,45 @@ CREATE TABLE IF NOT EXISTS season_crowns (
     discord_id      INTEGER,
     PRIMARY KEY (guild_id, season_number, mode)
 );
+-- EA friendly stats (18 Dec 2026). An admin opens the club's EA match page in
+-- their own browser and sends it to the bot ("Send to NTF" bookmark or
+-- /ea_import). Each EA game is matched to the NTF result it belongs to; only
+-- matched games count toward stats and awards.
+CREATE TABLE IF NOT EXISTS ea_links (
+    guild_id        INTEGER NOT NULL,
+    discord_id      INTEGER NOT NULL,
+    ea_name         TEXT NOT NULL,              -- the EA name they linked, as typed
+    persona_id      TEXT,                       -- EA's permanent player id, learned the first time that name shows up in a game
+    PRIMARY KEY (guild_id, discord_id)
+);
+
+CREATE TABLE IF NOT EXISTS ea_matches (
+    guild_id        INTEGER NOT NULL,
+    ea_match_id     TEXT NOT NULL,
+    played_at       INTEGER NOT NULL,           -- EA's unix timestamp
+    club_a          TEXT, score_a INTEGER,
+    club_b          TEXT, score_b INTEGER,
+    ntf_match_id    INTEGER,                    -- the NTF result this game is, once matched
+    received_at     TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (guild_id, ea_match_id)
+);
+
+CREATE TABLE IF NOT EXISTS ea_player_stats (
+    guild_id        INTEGER NOT NULL,
+    ea_match_id     TEXT NOT NULL,
+    persona_id      TEXT NOT NULL,
+    ea_name         TEXT NOT NULL,
+    club_name       TEXT,
+    pos             TEXT,                       -- goalkeeper | defender | midfielder | forward
+    rating          REAL,
+    goals           INTEGER NOT NULL DEFAULT 0,
+    assists         INTEGER NOT NULL DEFAULT 0,
+    mom             INTEGER NOT NULL DEFAULT 0,
+    saves           INTEGER NOT NULL DEFAULT 0,
+    clean_sheet     INTEGER NOT NULL DEFAULT 0,
+    seconds         INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (guild_id, ea_match_id, persona_id)
+);
 """
 
 
@@ -272,6 +311,13 @@ def init_db():
             "(SELECT season_number FROM guild_config g WHERE g.guild_id = club_match_results.guild_id), 1) "
             "WHERE season_number IS NULL"
         )
+        # EA stats setup (18 Dec 2026): the club whose EA page is read, and the
+        # hidden channel + webhook the "Send to NTF" bookmark posts into.
+        for column in ("ea_club_id TEXT", "ea_platform TEXT", "ea_inbox_channel_id INTEGER", "ea_webhook_id INTEGER"):
+            try:
+                conn.execute(f"ALTER TABLE guild_config ADD COLUMN {column}")
+            except sqlite3.OperationalError:
+                pass  # column already exists
         try:
             conn.execute("ALTER TABLE guild_config ADD COLUMN history_channel_id INTEGER")
         except sqlite3.OperationalError:
@@ -1648,3 +1694,123 @@ def upsert_guild_config(guild_id: int, **fields):
         conn.execute("INSERT OR IGNORE INTO guild_config (guild_id) VALUES (?)", (guild_id,))
         cols = ", ".join(f"{k}=?" for k in fields)
         conn.execute(f"UPDATE guild_config SET {cols} WHERE guild_id=?", (*fields.values(), guild_id))
+
+
+# ------------------------------------------------------------------ EA friendly stats
+def ea_get_links(guild_id: int):
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM ea_links WHERE guild_id=?", (guild_id,)).fetchall()]
+
+
+def ea_set_link(guild_id: int, discord_id: int, ea_name: str):
+    """Links a Discord member to an EA name. Returns the Discord id that
+    already holds that name (case-insensitive) if it's someone else's, and
+    changes nothing; otherwise None. A new name forgets the old EA id."""
+    with get_conn() as conn:
+        taken = conn.execute(
+            "SELECT discord_id FROM ea_links WHERE guild_id=? AND lower(ea_name)=lower(?) AND discord_id<>?",
+            (guild_id, ea_name.strip(), discord_id),
+        ).fetchone()
+        if taken:
+            return taken[0]
+        conn.execute(
+            "INSERT INTO ea_links (guild_id, discord_id, ea_name, persona_id) VALUES (?, ?, ?, NULL) "
+            "ON CONFLICT(guild_id, discord_id) DO UPDATE SET ea_name=excluded.ea_name, persona_id=NULL",
+            (guild_id, discord_id, ea_name.strip()),
+        )
+        return None
+
+
+def ea_remove_link(guild_id: int, discord_id: int) -> bool:
+    with get_conn() as conn:
+        return conn.execute("DELETE FROM ea_links WHERE guild_id=? AND discord_id=?", (guild_id, discord_id)).rowcount > 0
+
+
+def ea_learn_persona(guild_id: int, discord_id: int, persona_id: str, ea_name: str):
+    """Remembers a linked player's permanent EA id (so a later gamertag change
+    doesn't break the link) and keeps the stored name up to date."""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE ea_links SET persona_id=?, ea_name=? WHERE guild_id=? AND discord_id=?",
+            (persona_id, ea_name, guild_id, discord_id),
+        )
+
+
+def ea_save_match(guild_id: int, m: dict) -> bool:
+    """Stores one EA game and its players. Returns False (changing nothing)
+    if this game was already received."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO ea_matches (guild_id, ea_match_id, played_at, club_a, score_a, club_b, score_b) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (guild_id, m["match_id"], m["played_at"], m["club_a"], m["score_a"], m["club_b"], m["score_b"]),
+        )
+        if cur.rowcount != 1:
+            return False
+        for p in m["players"]:
+            conn.execute(
+                "INSERT OR IGNORE INTO ea_player_stats (guild_id, ea_match_id, persona_id, ea_name, club_name, pos, rating, "
+                "goals, assists, mom, saves, clean_sheet, seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (guild_id, m["match_id"], p["persona_id"], p["name"], p["club_name"], p["pos"], p["rating"],
+                 p["goals"], p["assists"], p["mom"], p["saves"], p["clean_sheet"], p["seconds"]),
+            )
+        return True
+
+
+def ea_unmatched(guild_id: int):
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM ea_matches WHERE guild_id=? AND ntf_match_id IS NULL ORDER BY played_at", (guild_id,)
+        ).fetchall()]
+
+
+def ea_link_match(guild_id: int, ea_match_id: str, ntf_match_id: int) -> bool:
+    """Ties an EA game to an NTF result. Each NTF result takes one EA game."""
+    with get_conn() as conn:
+        if conn.execute(
+            "SELECT 1 FROM ea_matches WHERE guild_id=? AND ntf_match_id=?", (guild_id, ntf_match_id)
+        ).fetchone():
+            return False
+        return conn.execute(
+            "UPDATE ea_matches SET ntf_match_id=? WHERE guild_id=? AND ea_match_id=? AND ntf_match_id IS NULL",
+            (ntf_match_id, guild_id, ea_match_id),
+        ).rowcount == 1
+
+
+def ea_candidate_results(guild_id: int, start: str, end: str):
+    """Real (not test) NTF results reported between two UTC times
+    ('YYYY-MM-DD HH:MM:SS') that no EA game is tied to yet, with both clubs."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT m.id, m.score_a, m.score_b, m.went_to_pens, m.winner_team_id, m.team_a_id, m.team_b_id, "
+            "m.reported_at, ta.club_name AS club_a, tb.club_name AS club_b, s.season_number "
+            "FROM matches m JOIN sessions s ON s.id = m.session_id "
+            "JOIN teams ta ON ta.id = m.team_a_id JOIN teams tb ON tb.id = m.team_b_id "
+            "WHERE s.guild_id=? AND m.status='reported' AND m.reported_at BETWEEN ? AND ? "
+            "AND EXISTS (SELECT 1 FROM match_participants mp WHERE mp.match_id = m.id) "
+            "AND NOT EXISTS (SELECT 1 FROM ea_matches e WHERE e.guild_id = s.guild_id AND e.ntf_match_id = m.id)",
+            (guild_id, start, end),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def ea_season_rows(guild_id: int, season: int):
+    """Every player line from EA games tied to an NTF result in this season,
+    with who actually played that NTF game (discord id -> 'win'/'loss')."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT p.*, e.ntf_match_id FROM ea_player_stats p JOIN ea_matches e "
+            "ON e.guild_id = p.guild_id AND e.ea_match_id = p.ea_match_id "
+            "JOIN matches m ON m.id = e.ntf_match_id JOIN sessions s ON s.id = m.session_id "
+            "WHERE p.guild_id=? AND s.season_number=?",
+            (guild_id, season),
+        ).fetchall()
+        match_ids = {r["ntf_match_id"] for r in rows}
+        played = {}
+        for mid in match_ids:
+            played[mid] = {
+                r[0]: r[1] for r in conn.execute(
+                    "SELECT player_id, result FROM match_participants WHERE match_id=?", (mid,)
+                ).fetchall()
+            }
+        return [dict(r) for r in rows], played
