@@ -1913,6 +1913,17 @@ def ea_division_rows(guild_id: int, season: int):
         ).fetchall()]
 
 
+def ea_own_club_names(guild_id: int) -> list:
+    """Names of this server's own EA clubs (the ones whose players' stats
+    were received - opponents never have player lines), e.g. a club only
+    used for division games that was never added to the NTF club list."""
+    with get_conn() as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT DISTINCT club_name FROM ea_player_stats WHERE guild_id=? AND club_name IS NOT NULL AND club_name<>''",
+            (guild_id,),
+        ).fetchall()]
+
+
 def ea_club_division_games(guild_id: int, season: int):
     """This season's EA division (league/playoff) games, newest first - one row
     per game, whoever played in it."""

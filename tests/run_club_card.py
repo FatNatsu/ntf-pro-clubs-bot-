@@ -7,6 +7,8 @@ src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "run_session
 exec(src)
 import json, time
 import cogs.stats_cog as S
+import types
+S.app_commands.Choice = lambda name, value: types.SimpleNamespace(name=name, value=value)   # the fake Choice keeps no value
 import ea_stats
 
 NTF = "No Troll Fifa"
@@ -63,6 +65,19 @@ async def main():
 
     # another club's division game never lands on this card
     assert ea_stats.club_division(g.id, "The Fifth Pass") is None
+    # a division-only club (never on the NTF club list) shows up in the club picker and gets a card
+    sellers = [league("S1", now - 50, 2, 0, {"a": player("Striker", "forward", 7.9, goals=2)})]
+    sellers[0]["clubs"] = {"2528269": {"details": {"name": "Sellers V2"}, "goals": "2"},
+                           "999": {"details": {"name": "Some Other Club"}, "goals": "0"}}
+    sellers[0]["players"] = {"2528269": sellers[0]["players"]["338654"]}
+    ea_stats.import_games(g.id, json.dumps(sellers), "league")
+    assert "Sellers V2" not in db.list_clubs(g.id)
+    picks = [c.value for c in await cog.club_name_autocomplete(fakes.Interaction(g, fakes.Member(g, 1)), "sell")]
+    assert picks == ["Sellers V2"], picks
+    assert "Some Other Club" not in [c.value for c in await cog.club_name_autocomplete(fakes.Interaction(g, fakes.Member(g, 1)), "")]
+    it = fakes.Interaction(g, fakes.Member(g, 1))
+    await cog.club_stats(it, "Sellers V2")
+    assert "1W - 0D - 0L" in dict(it.embeds[-1].fields)["🏟️ Division (EA, vs other clubs)"]
     print("CLUB CARD OK")
 
 

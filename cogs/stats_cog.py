@@ -284,7 +284,10 @@ class StatsCog(commands.Cog):
     @club_stats.autocomplete("club_name")
     async def club_name_autocomplete(self, interaction: discord.Interaction, current: str):
         guild_id = interaction.guild_id
+        # NTF's clubs, plus its own EA clubs used only for division games
+        # (e.g. Sellers V2), which never go on the session club list
         names = set(db.list_clubs(guild_id)) | set(db.get_all_known_club_names(guild_id))
+        names |= {n for n in db.ea_own_club_names(guild_id) if n.casefold() not in {x.casefold() for x in names}}
         matches = [n for n in sorted(names) if current.lower() in n.lower()]
         return [app_commands.Choice(name=n, value=n) for n in matches[:25]]
 

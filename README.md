@@ -236,7 +236,7 @@ The shared helpers are in `ui.py`.
 /rank [member]                    → rank letter (G→S), MMR, W/L
 /leaderboard                      → top 10 by MMR for a mode, with the season countdown
 /player_stats [member]            → rank, record, last-10 form, best club, most-played-with teammate
-/club_stats club_name:<name>      → club card: bot-game record and form (unplayed modes hidden), EA division W-D-L, goals and form, EA stat leaders (goals, assists, MOTM, best rating) for bot and division games, top player
+/club_stats club_name:<name>      → club card (the picker also lists your division-only EA clubs, e.g. Sellers V2): bot-game record and form (unplayed modes hidden), EA division W-D-L, goals and form, EA stat leaders (goals, assists, MOTM, best rating) for bot and division games, top player
 ```
 🏆 #leaderboard also keeps one message permanently up to date, refreshed
 after every reported result.
