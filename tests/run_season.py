@@ -16,7 +16,7 @@ async def main():
     assert season.info(g.id) is None and season.countdown_line(g.id) is None
     season.ensure_started(g.id)
     i = season.info(g.id)
-    assert i["number"] == 1 and 29.9 * 86400 < i["seconds_left"] <= 30 * 86400, i
+    assert i["number"] == 1 and (config.SEASON_LENGTH_DAYS - 0.1) * 86400 < i["seconds_left"] <= config.SEASON_LENGTH_DAYS * 86400 and config.SEASON_LENGTH_DAYS == 60, i
     assert "Season 1" in season.countdown_line(g.id) and ":R>" in season.countdown_line(g.id)
     # players: 5 has most league wins; 6 and 7 tie on rivals wins, 7 has fewer losses; -1 is a fake bot
     for pid in (5, 6, 7, -1): db.ensure_player(g.id, pid, f"p{pid}")

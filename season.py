@@ -69,7 +69,7 @@ def info(guild_id: int):
 
 
 def countdown_line(guild_id: int):
-    """"Season 1 · ends 26 December 2026 (in 30 days)" using Discord's own
+    """"Season 1 · ends 25 January 2027 (in 38 days)" using Discord's own
     date stamps, which every member sees in their own time zone and which
     count down by themselves without the message being edited."""
     season = info(guild_id)
