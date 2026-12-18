@@ -4,14 +4,19 @@
                admin their "Send to NTF" bookmark
 (listener)     reads what that bookmark posts into the inbox channel
 /ea_import     [admin] the same from a saved copy of the EA page
-/link_ea       links a member to their EA name (admins can link anyone)
+/link_ea       links a member to their EA name (admins can link anyone, and
+               move a name someone else claimed)
 /unlink_ea     removes a link
-/golden_boot   most goals this season
-/tier_list     S-D tiers this season (5+ counted games)
+/ea_links      [admin] who's linked to what, with a warning on suspect links
+/golden_boot   most goals this season, in NTF games or division games
+/tier_list     S-D tiers this season (5+ counted games), from Performance Score
+/performance_mmr [admin] Performance Score MMR top-ups on (or practice mode)
 """
+import leaderboard_utils
 
 import io
 import logging
+from typing import Literal
 
 import discord
 from discord import app_commands
@@ -29,7 +34,8 @@ CREDIT = "Stats from EA FC friendlies, matched to NTF results"
 def summary_text(s: dict) -> str:
     lines = [
         f"📊 **EA stats received** — {s['received']} friendlies on the page, {s['new']} new.",
-        f"✅ {s['matched']} matched to NTF results" + (f" · ⏳ {s['waiting']} not matched yet" if s["waiting"] else ""),
+        f"✅ {s['matched']} matched to NTF results" + (f" · ⏳ {s['waiting']} not matched yet" if s["waiting"] else "")
+        + (f" · 🏟️ {s['division_new']} new division games" if s.get("division_new") else ""),
     ]
     if s["waiting"]:
         lines.append("*Not matched = no NTF result with the same clubs and score around that time (a game outside NTF, "
@@ -41,6 +47,10 @@ def summary_text(s: dict) -> str:
         lines.append("⚠️ Linked but not on that NTF team (not counted): " + ", ".join(
             f"<@{d}> as {n}" for d, n in s["not_on_team"][:10]) + " — check `/link_ea` is right.")
     return "\n".join(lines)
+
+
+def _ps(value):
+    return "–" if value is None else f"{value:+.2f}"
 
 
 class EACog(commands.Cog):
@@ -95,8 +105,9 @@ class EACog(commands.Cog):
             "2. Right-click your bookmarks bar → **Add page**.\n"
             "3. Name: **Send to NTF**. URL: paste. Save.\n\n"
             "**After each game night:** click **Send to NTF** (it opens your club's EA page), then click it again "
-            "on that page. It reads every club's page and NTF confirms in the inbox channel. (If EA won't let it read "
-            "them all at once, it opens each club's page in turn: click it once more on each.)\n\n"
+            "on that page. It reads every club's friendlies, division league and playoff pages and NTF confirms in the "
+            "inbox channel. (If EA won't let it read them all at once, it opens each page in turn: click it once more "
+            "on each.)\n\n"
             "Changing clubs later: run `/ea_setup` again and replace the bookmark with the new file.\n\n"
             "⚠️ The file is your private link to the inbox. Don't share it. Running `/ea_setup` again keeps the same link."
         )
@@ -107,13 +118,45 @@ class EACog(commands.Cog):
             steps, file=discord.File(io.BytesIO(code.encode()), filename="send_to_ntf_bookmark.txt"), ephemeral=True)
 
     # ------------------------------------------------------------------ receiving stats
-    async def _import(self, guild_id: int, data: bytes) -> str:
+    async def _import(self, guild, data: bytes, kind: str = "friendly") -> str:
         try:
-            summary = ea_stats.import_games(guild_id, data)
+            summary = ea_stats.import_games(guild.id, data, kind)
         except ValueError:
             return ("⚠️ That isn't EA match data. Open your club's EA page (the **Send to NTF** button does it), "
                     "wait for the text to load, then send it again.")
+        await self._post_performance(guild, summary["performance"])
         return summary_text(summary)
+
+    async def _post_performance(self, guild, sessions):
+        """Each game's Performance Score top-ups: in the session history
+        channel when they're applied, or in the admin log as practice mode
+        ("would have") while /performance_mmr is off."""
+        if not sessions:
+            return
+        cfg = db.get_guild_config(guild.id) or {}
+        applied = any(s["applied"] for s in sessions)
+        channel = guild.get_channel((cfg.get("history_channel_id") if applied else cfg.get("admin_log_channel_id")) or 0)
+        for s in sessions:
+            totals = {}
+            for discord_id, ps, delta in s["entries"]:
+                t = totals.setdefault(discord_id, [0, 0.0, 0])
+                t[0] += delta; t[1] += ps; t[2] += 1
+            ranked = sorted(totals.items(), key=lambda kv: -kv[1][1] / kv[1][2])
+            lines = ", ".join(
+                f"<@{d}> {'+' if t[0] >= 0 else ''}{t[0]}" for d, t in ranked)
+            head = (f"📈 **Performance — Session #{s['session_no']}** ({s['mode'].title()}): "
+                    if s["applied"] else
+                    f"🧪 **Practice mode — Session #{s['session_no']}** ({s['mode'].title()}), not applied. MMR would have moved: ")
+            if channel:
+                try:
+                    await channel.send((head + lines)[:1900])
+                except discord.HTTPException:
+                    pass
+        if applied:
+            try:
+                await leaderboard_utils.refresh_leaderboard_channel(self.bot, guild)
+            except Exception:
+                log.exception("leaderboard refresh after performance top-ups failed")
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
@@ -126,7 +169,7 @@ class EACog(commands.Cog):
         if attachment is None or attachment.size > MAX_IMPORT_BYTES:
             return
         try:
-            reply = await self._import(message.guild.id, await attachment.read())
+            reply = await self._import(message.guild, await attachment.read())
         except Exception:
             log.exception("EA import failed in guild %s", message.guild.id)
             reply = "⚠️ Something went wrong reading those stats. Nothing was changed — try again, or use `/ea_import`."
@@ -136,14 +179,16 @@ class EACog(commands.Cog):
             pass
 
     @app_commands.command(name="ea_import", description="[Admin] Send EA stats from a saved copy of your club's EA page")
-    @app_commands.describe(file="Your club's EA page saved with Ctrl+S")
+    @app_commands.describe(file="Your club's EA page saved with Ctrl+S",
+                           kind="Which EA page it is (friendlies unless you saved a league or playoff page)")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def ea_import(self, interaction: discord.Interaction, file: discord.Attachment):
+    async def ea_import(self, interaction: discord.Interaction, file: discord.Attachment,
+                        kind: Literal["friendly", "league", "playoff"] = "friendly"):
         if file.size > MAX_IMPORT_BYTES:
             await interaction.response.send_message("That file is too big to be EA's match page.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
-        await interaction.followup.send(await self._import(interaction.guild_id, await file.read()), ephemeral=True)
+        await interaction.followup.send(await self._import(interaction.guild, await file.read(), kind), ephemeral=True)
 
     # ------------------------------------------------------------------ linking
     @app_commands.command(name="link_ea", description="Link your EA FC name so your goals, assists and ratings count")
@@ -157,15 +202,62 @@ class EACog(commands.Cog):
         if not ea_name or len(ea_name) > 40:
             await interaction.response.send_message("Type your EA name exactly as it shows in the game.", ephemeral=True)
             return
+        is_admin = interaction.user.guild_permissions.manage_guild
         taken = db.ea_set_link(interaction.guild_id, target.id, ea_name)
-        if taken:
+        if taken and not is_admin:
             await interaction.response.send_message(
-                f"**{ea_name}** is already linked to <@{taken}>. If that's wrong, ask an admin.", ephemeral=True)
+                f"**{ea_name}** is already linked to <@{taken}>. If that's wrong, an admin has been told and can fix it.",
+                ephemeral=True)
+            await self._admin_note(interaction.guild, (
+                f"🔗 <@{target.id}> tried to link EA name **{ea_name}**, but it's linked to <@{taken}>. If it's theirs, "
+                f"fix it with `/link_ea ea_name:{ea_name} member:@them`."))
             return
+        moved = ""
+        if taken:  # an admin fixing a wrong link: move the name over
+            db.ea_set_link(interaction.guild_id, target.id, ea_name, force=True)
+            moved = f" (moved from <@{taken}>)"
         who = "Your" if target.id == interaction.user.id else f"{target.mention}'s"
         await interaction.response.send_message(
-            f"🔗 {who} EA name is now **{ea_name}**. Friendlies count once they're sent to NTF and matched to "
-            "an NTF game you played.", ephemeral=True)
+            f"🔗 {who} EA name is now **{ea_name}**{moved}. Games already sent this season count straight away; "
+            "new ones count once they're sent to NTF.", ephemeral=True)
+
+    async def _admin_note(self, guild, text):
+        cfg = db.get_guild_config(guild.id) or {}
+        channel = guild.get_channel(cfg.get("admin_log_channel_id") or 0)
+        if channel:
+            try:
+                await channel.send(text)
+            except discord.HTTPException:
+                pass
+
+    @app_commands.command(name="ea_links", description="[Admin] See who's linked to which EA name")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def ea_links(self, interaction: discord.Interaction):
+        rows = sorted(ea_stats.links_overview(interaction.guild_id), key=lambda r: (-r["flags"], r["ea_name"].casefold()))
+        if not rows:
+            await interaction.response.send_message("Nobody has linked an EA name yet.", ephemeral=True)
+            return
+        lines = [
+            f"{'⚠️ ' if r['flags'] else ''}<@{r['discord_id']}> → **{r['ea_name']}**"
+            + (" ✓" if r["persona_id"] else "")
+            + (f" — turned up in {r['flags']} NTF game(s) they didn't play" if r["flags"] else "")
+            for r in rows
+        ]
+        text = (f"🔗 **{len(rows)} EA links** (✓ = confirmed in a game; ⚠️ = probably wrong, fix with "
+                "`/link_ea ea_name member`)\n" + "\n".join(lines))
+        await interaction.response.send_message(text[:1990], ephemeral=True)
+
+    @app_commands.command(name="performance_mmr", description="[Admin] Turn Performance Score MMR top-ups on, or back to practice mode")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def performance_mmr(self, interaction: discord.Interaction, setting: Literal["on", "off"]):
+        db.upsert_guild_config(interaction.guild_id, perf_mmr_on=1 if setting == "on" else 0)
+        if setting == "on":
+            msg = ("📈 Performance Score MMR is **on**. From the next stats sent, each game's top-up (PS × 4, capped at a "
+                   "quarter of a win) moves visible and hidden MMR, posted in session history. Games already scored aren't redone.")
+        else:
+            msg = ("🧪 Performance Score MMR is **off** (practice mode). Scores are still worked out and shown in the admin "
+                   "log as what MMR *would* have done; MMR is wins and losses only.")
+        await interaction.response.send_message(msg, ephemeral=True)
 
     @app_commands.command(name="unlink_ea", description="Remove an EA name link")
     @app_commands.describe(member="[Admin] unlink someone else")
@@ -178,9 +270,11 @@ class EACog(commands.Cog):
         await interaction.response.send_message("🔗 Unlinked." if removed else "No EA name was linked.", ephemeral=True)
 
     # ------------------------------------------------------------------ boards
-    @app_commands.command(name="golden_boot", description="Most goals this season in NTF friendlies (EA stats)")
-    async def golden_boot(self, interaction: discord.Interaction):
-        board = ea_stats.golden_boot(interaction.guild_id)
+    @app_commands.command(name="golden_boot", description="Most goals this season: NTF games, or division games vs other clubs")
+    @app_commands.describe(games="NTF games (default) or EA division games")
+    async def golden_boot(self, interaction: discord.Interaction, games: Literal["NTF games", "Division games"] = "NTF games"):
+        division = games == "Division games"
+        board = ea_stats.golden_boot(interaction.guild_id, kind="division" if division else "ntf")
         season_no = db.current_season(interaction.guild_id)
         if not board:
             await interaction.response.send_message(
@@ -193,9 +287,10 @@ class EACog(commands.Cog):
             f"{r['assists']} assists · {r['games']} games"
             for i, r in enumerate(board)
         ]
-        embed = discord.Embed(title=f"👟 Golden Boot — Season {season_no}", description="\n".join(lines),
-                              color=ui.accent("neutral"))
-        embed.set_footer(text=CREDIT + ". Ties: assists, then goals per game.")
+        title = f"👟 {'Division ' if division else ''}Golden Boot — Season {season_no}"
+        embed = discord.Embed(title=title, description="\n".join(lines), color=ui.accent("neutral"))
+        embed.set_footer(text=("Stats from EA FC division games vs other clubs" if division else CREDIT)
+                         + ". Ties: assists, then goals per game.")
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="tier_list", description="S to D tiers this season from EA match ratings (5+ games)")
@@ -212,13 +307,13 @@ class EACog(commands.Cog):
             if not players:
                 continue
             embed.add_field(name=f"{letter} tier", inline=False, value="\n".join(
-                f"<@{p['discord_id']}> — ⭐ {p['avg_rating'] if p['avg_rating'] is not None else '–'} · "
+                f"<@{p['discord_id']}> — 📈 {_ps(p['avg_ps'])} · ⭐ {p['avg_rating'] if p['avg_rating'] is not None else '–'} · "
                 f"{p['win_rate']}% wins · {p['games']} games" for p in players)[:1024])
         if short:
             embed.add_field(name=f"Not ranked yet (under {ea_stats.TIER_MIN_GAMES} games)", inline=False,
                             value=", ".join(f"<@{d}> ({g})" for d, g in short[:20])[:1024])
-        embed.set_footer(text=CREDIT + ". Ratings are compared within each position, so defenders "
-                                       "and keepers are judged fairly.")
+        embed.set_footer(text=CREDIT + ". 📈 = average Performance Score: your EA rating compared with what's normal "
+                                       "for your position, then with your teammates. 70% score, 30% wins.")
         await interaction.response.send_message(embed=embed)
 
 

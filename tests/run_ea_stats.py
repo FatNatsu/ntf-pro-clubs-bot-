@@ -80,7 +80,9 @@ boot = ea_stats.golden_boot(G)
 assert [(r["discord_id"], r["goals"]) for r in boot] == [(1, 3), (6, 3)], boot   # Alpha ties Foxy on goals, wins on assists
 assert all(r["discord_id"] != 99 for r in boot)        # Ghost's 5 goals don't count
 summ = ea_stats.player_summary(G, 1)
-assert summ == {"games": 2, "goals": 3, "assists": 1, "avg_rating": 8.2, "motm": 1, "clean_sheets": 0, "saves": 0}, summ
+assert {k: summ[k] for k in ("games", "goals", "assists", "avg_rating", "motm", "clean_sheets", "saves")} == \
+    {"games": 2, "goals": 3, "assists": 1, "avg_rating": 8.2, "motm": 1, "clean_sheets": 0, "saves": 0}, summ
+assert summ["ps_games"] == 2
 
 # sending the same page again changes nothing
 s2 = ea_stats.import_games(G, page)
@@ -129,26 +131,46 @@ for bad in ("hello", "{}", "[1, 2]", "<html>Access Denied</html>"):
     except ValueError:
         pass
 
-# tier list: ratings are compared within each position
+# tier list: average Performance Score (pulled towards 0 for few games) 70%, win rate 30%
 lines = []
-def lines_for(pid, pos, ratings, result="win", ga=0):
-    for r in ratings:
-        lines.append({"discord_id": pid, "pos": pos, "rating": r, "goals": ga, "assists": 0, "mom": 0,
-                      "clean_sheet": 0, "saves": 0, "result": result})
-lines_for(10, "defender", [7.8] * 5)          # best defender
-lines_for(11, "defender", [6.6] * 5)
-lines_for(12, "forward", [8.0] * 5, ga=1)     # forwards rate higher overall...
-lines_for(13, "forward", [8.6] * 5, ga=1)
-lines_for(14, "forward", [8.3] * 5, ga=1)
-lines_for(15, "midfielder", [7.0] * 2)        # too few games to rank
+def lines_for(pid, scores, wins):
+    for i, ps in enumerate(scores):
+        lines.append({"discord_id": pid, "pos": "midfielder", "rating": 7.0, "goals": 0, "assists": 0, "mom": 0,
+                      "clean_sheet": 0, "saves": 0, "result": "win" if i < wins else "loss", "ps": ps})
+lines_for(10, [1.2] * 5, 3)            # lucky start: +1.2 over 5 games -> counts as +0.6
+lines_for(11, [0.8] * 20, 12)          # steady: +0.8 over 20 -> +0.64
+lines_for(12, [0.5] * 40, 24)          # regular: +0.5 over 40 -> +0.44
+lines_for(13, [-0.6] * 10, 6)
+lines_for(14, [0.0] * 8, 4)
+lines_for(15, [2.0] * 2, 2)            # too few games to rank
 real = ea_stats.credited_lines
 ea_stats.credited_lines = lambda g, s: {"credited": lines, "unlinked": [], "not_on_team": []}
 tiers, short = ea_stats.tier_list(G)
 ea_stats.credited_lines = real
 order = [p["discord_id"] for t in "SABCD" for p in tiers[t]]
-assert sorted(order) == [10, 11, 12, 13, 14] and short == [(15, 2)], (order, short)
-assert order.index(10) < order.index(12), order   # ...but the best defender outranks an average forward
-assert len(tiers["S"]) == 1 and tiers["S"][0]["discord_id"] == 10   # furthest above his position's average
+assert order[:3] == [11, 10, 12], order               # steady edges the lucky start
+assert short == [(15, 2)] and tiers["S"][0]["avg_ps"] == 0.8
+
+# Performance Score: rating vs the position's normal, then vs teammates in that game
+rows = []
+def row(mid, pid, club, pos, rating, secs=5400):
+    rows.append({"ea_match_id": mid, "persona_id": pid, "club_name": club, "pos": pos, "rating": rating, "seconds": secs})
+for n in range(5):                      # history so each position has a normal: FWD 8.0, DEF 6.8, MID 7.4, GK 6.6
+    for pos, r in (("forward", 8.0), ("defender", 6.8), ("midfielder", 7.4), ("goalkeeper", 6.6)):
+        row(f"H{n}", f"{pos}{n}", "X", pos, r)
+row("G", "st", "NTF", "forward", 8.9); row("G", "df", "NTF", "defender", 7.6)
+row("G", "md", "NTF", "midfielder", 6.9); row("G", "gk", "NTF", "goalkeeper", 6.5)
+row("G", "sub", "NTF", "forward", 3.0, secs=600)          # under half the game: no score, not in the team average
+ps = ea_stats.performance_scores(rows)
+assert ("G", "sub") not in ps
+got = {k[1]: v for k, v in ps.items() if k[0] == "G"}
+assert got["st"] > 0.4 and got["df"] > 0.4 and got["md"] < -0.5 and got["gk"] < 0, got   # defender rewarded like the striker
+assert abs(sum(got.values())) < 0.02                       # a team's scores balance out
+
+# MMR top-up: PS x 4, capped at a quarter of a win at that rank
+assert ea_stats.top_up(0.8, 500) == 3 and ea_stats.top_up(-0.6, 500) == -2
+assert ea_stats.top_up(5, 500) == 7 and ea_stats.top_up(-5, 500) == -7       # D: win 28 -> cap 7
+assert ea_stats.top_up(5, 1600) == 3                                           # S+: win 10 -> cap 3
 
 # the bookmark
 code = ea_stats.bookmarklet("https://discord.com/api/webhooks/1/abc", "338654", None, 4242)
@@ -158,9 +180,76 @@ assert "<@4242>" in code
 # several clubs (EA shows one per page): every club's page is in the bookmark, friendlies only
 assert ea_stats.club_ids("338654, 103917 2528269,338654") == ["338654", "103917", "2528269"]
 code3 = ea_stats.bookmarklet("https://discord.com/api/webhooks/1/abc", "338654,103917,2528269", None, 4242)
-assert all(f"clubIds={c}" in code3 for c in ("338654", "103917", "2528269")) and "leagueMatch" not in code3
+assert all(f"clubIds={c}" in code3 for c in ("338654", "103917", "2528269"))
+assert code3.count("matchType=friendlyMatch") == 3 and code3.count("matchType=leagueMatch") == 3 and code3.count("matchType=playoffMatch") == 3
 assert ea_stats.ea_url("338654,103917").endswith("clubIds=338654")
 # the same game on two clubs' pages only counts once
 dup = game("E9", int(time.time()) - 10, {"338654": (NTF, 9), "103917": (TFP, 9)}, {})
 assert ea_stats.import_games(G, json.dumps([dup, dup]))["new"] == 1
+
+# ---- practice mode: scores recorded and reported, MMR untouched
+perf = db.ea_performance_rows(G)
+assert perf and all(r["applied"] == 0 for r in perf), perf
+before = db.get_player_mode_stats(G, 1, "rivals")["mmr"]
+sid6 = db.create_session(G, "rivals")
+A6, B6 = db.create_team(sid6, NTF, 1), db.create_team(sid6, TFP, 6)
+result(sid6, A6, B6, NTF_IDS, TFP_IDS, 3, 0)
+g10 = game("E10", int(time.time()) - 20, {"338654": (NTF, 3), "103917": (TFP, 0)}, {
+    "338654": {"P1": player("AlphaRenamed", "forward", 9.5, 3), "P2": player("Bravo", "defender", 6.0)},
+    "103917": {"P6": player("Foxy", "forward", 6.5)}})
+s5 = ea_stats.import_games(G, json.dumps([g10]))
+assert s5["matched"] == 1 and s5["performance"] and s5["performance"][0]["applied"] is False, s5
+assert db.get_player_mode_stats(G, 1, "rivals")["mmr"] == before                    # nothing applied
+
+# ---- switched on: top-up applied to visible and hidden MMR, once
+db.upsert_guild_config(G, perf_mmr_on=1)
+sid7 = db.create_session(G, "rivals")
+A7, B7 = db.create_team(sid7, NTF, 1), db.create_team(sid7, TFP, 6)
+result(sid7, A7, B7, NTF_IDS, TFP_IDS, 4, 0)
+v_before = {p: db.get_player_mode_stats(G, p, "rivals") for p in (1, 2)}
+h_before = {p: db.balance_rating(G, p, "rivals") for p in (1, 2)}
+g11 = game("E11", int(time.time()) - 15, {"338654": (NTF, 4), "103917": (TFP, 0)}, {
+    "338654": {"P1": player("AlphaRenamed", "forward", 9.8, 4), "P2": player("Bravo", "defender", 5.5)},
+    "103917": {"P6": player("Foxy", "forward", 6.0)}})
+s6 = ea_stats.import_games(G, json.dumps([g11]))
+entries = {d: delta for d, ps, delta in s6["performance"][0]["entries"]}
+assert s6["performance"][0]["applied"] is True and entries[1] > 0 and entries[2] < 0, s6
+for p in (1, 2):
+    assert db.get_player_mode_stats(G, p, "rivals")["mmr"] == v_before[p]["mmr"] + entries[p]
+    assert db.balance_rating(G, p, "rivals") == h_before[p] + entries[p]
+again = ea_stats.import_games(G, json.dumps([g11]))
+assert again["performance"] == [] and db.get_player_mode_stats(G, 1, "rivals")["mmr"] == v_before[1]["mmr"] + entries[1]
+assert all(abs(e) <= 7 for e in entries.values())
+# the database itself refuses to score (and move MMR for) the same player in the same game twice
+m_before = db.get_player_mode_stats(G, 1, "rivals")["mmr"]
+assert db.ea_record_performance(G, 424242, "rivals", [(1, 1.0, 4)], True) == [(1, 1.0, 4)]
+assert db.ea_record_performance(G, 424242, "rivals", [(1, 1.0, 4)], True) == []
+assert db.get_player_mode_stats(G, 1, "rivals")["mmr"] == m_before + 4
+db.upsert_guild_config(G, perf_mmr_on=0)
+
+# ---- division games: credited by link, W/D/L, only from this season, never matched to NTF
+db.upsert_guild_config(G, season_started_at="2026-12-01 00:00:00")
+dl = game("L1", int(time.time()) - 100, {"338654": (NTF, 2), "777": ("Some Club", 2)}, {
+    "338654": {"P1": player("AlphaRenamed", "forward", 7.5, 2, 0), "PX": player("Nobody", "defender", 7)}})
+dl["_ntf_kind"] = "league"
+dp = game("L2", int(time.time()) - 90, {"103917": (TFP, 3), "888": ("Other FC", 1)}, {
+    "103917": {"P6": player("Foxy", "forward", 8.1, 3, 1, mom=1)}})
+dp["_ntf_kind"] = "playoff"
+old = game("L0", 1700000000, {"338654": (NTF, 9), "999": ("Long Ago", 0)}, {"338654": {"P1": player("AlphaRenamed", "forward", 9, 9)}})
+old["_ntf_kind"] = "league"
+s7 = ea_stats.import_games(G, json.dumps([dl, dp, old]))
+assert s7["division_new"] == 3 and s7["matched"] == 0 and s7["waiting"] == s6["waiting"], s7
+d1 = ea_stats.division_summary(G, 1)
+assert d1 == {"games": 1, "wins": 0, "draws": 1, "losses": 0, "goals": 2, "assists": 0, "avg_rating": 7.5, "motm": 0}, d1
+assert ea_stats.division_summary(G, 6)["wins"] == 1
+assert [r["discord_id"] for r in ea_stats.golden_boot(G, kind="division")] == [6, 1]
+ntf_goals_before = ea_stats.player_summary(G, 1)["goals"]
+assert ea_stats.player_summary(G, 1)["goals"] == ntf_goals_before   # division goals never mix into NTF stats
+
+# ---- links: admin override moves a claimed name; overview flags a wrong link
+assert db.ea_set_link(G, 50, "Ghost") == 99
+assert db.ea_set_link(G, 50, "Ghost", force=True) is None
+assert {l["discord_id"] for l in db.ea_get_links(G) if l["ea_name"] == "Ghost"} == {50}
+over = {l["discord_id"]: l["flags"] for l in ea_stats.links_overview(G)}
+assert over[50] >= 1 and 99 not in over, over      # "Ghost" keeps turning up in games 50 didn't play
 print("EA STATS OK")

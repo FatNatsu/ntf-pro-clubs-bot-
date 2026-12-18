@@ -21,7 +21,9 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 
+import config
 import database as db
+import mmr
 
 EA_URL = "https://proclubs.ea.com/api/fc/clubs/matches?matchType=friendlyMatch&platform={platform}&clubIds={club_id}"
 DEFAULT_PLATFORM = "common-gen5"  # PS5, Xbox Series X|S and PC
@@ -33,6 +35,16 @@ MATCH_WINDOW_AFTER = timedelta(hours=3)
 
 TIER_MIN_GAMES = 5
 POSITIONS = ("goalkeeper", "defender", "midfielder", "forward")
+KINDS = ("friendly", "league", "playoff")          # EA's friendlies, division league games, division playoffs
+PAGE_TYPES = {"friendly": "friendlyMatch", "league": "leagueMatch", "playoff": "playoffMatch"}
+
+# Performance Score (Founder decisions, 18 Dec 2026)
+PS_MMR_PER_POINT = 4          # MMR top-up = PS x 4, rounded...
+PS_CAP_SHARE = 0.25           # ...capped at a quarter of a win at the player's rank
+PS_MIN_SHARE_OF_GAME = 0.5    # only players who played at least half the game get a PS
+PS_POSITION_MIN_SAMPLE = 5    # fewer ratings than this for a position: use the overall average
+TIER_SHRINK_GAMES = 5         # tier list: average PS as if 5 extra games at 0 were played
+TIER_PS_WEIGHT, TIER_WIN_WEIGHT = 0.7, 0.3
 
 
 def club_ids(value) -> list:
@@ -50,10 +62,12 @@ def club_ids(value) -> list:
     return out
 
 
-def ea_url(club_id, platform=None) -> str:
-    """The friendlies page for one club (the first, if given several)."""
+def ea_url(club_id, platform=None, kind="friendly") -> str:
+    """One club's EA page (the first club, if given several): friendlies by
+    default, or its division league / playoff games."""
     first = (club_ids(club_id) or [""])[0]
-    return EA_URL.format(platform=platform or DEFAULT_PLATFORM, club_id=first)
+    url = EA_URL.format(platform=platform or DEFAULT_PLATFORM, club_id=first)
+    return url.replace("matchType=friendlyMatch", f"matchType={PAGE_TYPES[kind]}")
 
 
 def _int(v, default=0):
@@ -70,7 +84,7 @@ def _float(v):
         return None
 
 
-def parse(text):
+def parse(text, default_kind="friendly"):
     """EA's friendly-match page (JSON, possibly with a little page text in
     front) -> list of games:
     {match_id, played_at, club_a, score_a, club_b, score_b, players: [...]}.
@@ -120,7 +134,9 @@ def parse(text):
                     "seconds": _int(p.get("secondsPlayed")),
                 })
         (_, club_a, score_a), (_, club_b, score_b) = clubs
+        kind = raw.get("_ntf_kind") if raw.get("_ntf_kind") in KINDS else default_kind
         games.append({
+            "kind": kind,
             "match_id": str(raw["matchId"]), "played_at": _int(raw.get("timestamp")),
             "club_a": club_a, "score_a": score_a, "club_b": club_b, "score_b": score_b,
             "players": players,
@@ -173,28 +189,52 @@ def match_game(guild_id: int, game) -> int:
     return best["id"]
 
 
-def import_games(guild_id: int, text):
-    """Saves every new game in EA's page and ties each one (and any earlier
-    one still waiting) to its NTF result. Returns a summary dict:
-    received, new, matched, waiting, unlinked (EA names in matched games that
-    nobody has linked), not_on_team (linked players whose line was in a game
-    they weren't on the NTF roster for)."""
-    games = parse(text)
-    new = sum(1 for g in games if db.ea_save_match(guild_id, g))
-    matched = 0
+def _division_season(guild_id: int, played_at: int):
+    """The NTF season a division game counts in: the current one if it was
+    played since that season started, otherwise none (not counted)."""
+    cfg = db.get_guild_config(guild_id) or {}
+    start = cfg.get("season_started_at")
+    if start:
+        try:
+            if _utc(played_at) < datetime.fromisoformat(str(start)).replace(tzinfo=None):
+                return None
+        except ValueError:
+            pass
+    return db.current_season(guild_id)
+
+
+def import_games(guild_id: int, text, default_kind="friendly"):
+    """Saves every new game in EA's page(s). Friendlies are tied (with any
+    earlier one still waiting) to their NTF result; division games are kept
+    for the season they were played in. Then every newly matched NTF game is
+    given its Performance Scores (and MMR top-ups when switched on).
+    Returns a summary dict: received, new, matched, waiting, division_new,
+    unlinked, not_on_team, performance [{session_no, mode, applied, entries}]."""
+    games = parse(text, default_kind)
+    new = division_new = 0
+    for g in games:
+        if g["kind"] != "friendly":
+            g["season_number"] = _division_season(guild_id, g["played_at"])
+        if db.ea_save_match(guild_id, g):
+            new += 1
+            division_new += g["kind"] != "friendly"
+    matched_ids = []
     for g in sorted(db.ea_unmatched(guild_id), key=lambda r: r["played_at"]):
         game = {"club_a": g["club_a"], "score_a": g["score_a"], "club_b": g["club_b"], "score_b": g["score_b"],
                 "played_at": g["played_at"]}
         ntf_id = match_game(guild_id, game)
         if ntf_id and db.ea_link_match(guild_id, g["ea_match_id"], ntf_id):
-            matched += 1
+            matched_ids.append(ntf_id)
     waiting = len(db.ea_unmatched(guild_id))
     learn_personas(guild_id)
-    lines = credited_lines(guild_id, db.current_season(guild_id))
+    season = db.current_season(guild_id)
+    lines = credited_lines(guild_id, season)
     return {
-        "received": len(games), "new": new, "matched": matched, "waiting": waiting,
+        "received": len(games), "new": new, "matched": len(matched_ids), "waiting": waiting,
+        "division_new": division_new,
         "unlinked": sorted({ln["ea_name"] for ln in lines["unlinked"]}, key=str.casefold),
         "not_on_team": sorted({(ln["discord_id"], ln["ea_name"]) for ln in lines["not_on_team"]}),
+        "performance": score_matches(guild_id, matched_ids, lines["credited"]),
     }
 
 
@@ -215,18 +255,58 @@ def learn_personas(guild_id: int):
             del unresolved[_key(r["ea_name"])]
 
 
-def credited_lines(guild_id: int, season: int):
-    """Splits this season's counted EA player lines into:
-    credited  - linked to a member who played that NTF game (with 'result')
-    unlinked  - nobody has linked that EA name
-    not_on_team - linked, but that member wasn't on the NTF roster for it"""
+def _resolver(guild_id: int):
     links = db.ea_get_links(guild_id)
     by_persona = {l["persona_id"]: l["discord_id"] for l in links if l["persona_id"]}
     by_name = {_key(l["ea_name"]): l["discord_id"] for l in links if not l["persona_id"]}
+    return lambda r: by_persona.get(r["persona_id"]) or by_name.get(_key(r["ea_name"]))
+
+
+def performance_scores(rows):
+    """Performance Score for each player line, {(ea_match_id, persona_id): ps}.
+    Only players with a rating who played at least half the game get one.
+      1. rating minus the season average for that position (keepers,
+         defenders, midfielders and forwards are rated differently by EA)
+      2. minus the average of the same number for their team in that game
+    So 0 = played to the team's level; +1 = clearly carried; -1 = carried."""
+    longest = {}
+    for r in rows:
+        longest[r["ea_match_id"]] = max(longest.get(r["ea_match_id"], 0), r["seconds"] or 0)
+    eligible = [
+        r for r in rows if r["rating"] is not None
+        and (not longest[r["ea_match_id"]] or (r["seconds"] or 0) >= PS_MIN_SHARE_OF_GAME * longest[r["ea_match_id"]])
+    ]
+    if not eligible:
+        return {}
+    overall = sum(r["rating"] for r in eligible) / len(eligible)
+    by_pos = {}
+    for r in eligible:
+        by_pos.setdefault(r["pos"], []).append(r["rating"])
+    baseline = {pos: (sum(v) / len(v) if len(v) >= PS_POSITION_MIN_SAMPLE else overall) for pos, v in by_pos.items()}
+    adjusted = {(r["ea_match_id"], r["persona_id"]): r["rating"] - baseline[r["pos"]] for r in eligible}
+    teams = {}
+    for r in eligible:
+        teams.setdefault((r["ea_match_id"], _key(r["club_name"])), []).append(adjusted[(r["ea_match_id"], r["persona_id"])])
+    return {
+        (r["ea_match_id"], r["persona_id"]): round(
+            adjusted[(r["ea_match_id"], r["persona_id"])]
+            - sum(teams[(r["ea_match_id"], _key(r["club_name"]))]) / len(teams[(r["ea_match_id"], _key(r["club_name"]))]), 2)
+        for r in eligible
+    }
+
+
+def credited_lines(guild_id: int, season: int):
+    """Splits this season's counted NTF-game player lines into:
+    credited  - linked to a member who played that NTF game (with 'result'
+                and 'ps', the Performance Score or None)
+    unlinked  - nobody has linked that EA name
+    not_on_team - linked, but that member wasn't on the NTF roster for it"""
+    who_is = _resolver(guild_id)
     rows, played = db.ea_season_rows(guild_id, season)
+    ps = performance_scores(rows)
     out = {"credited": [], "unlinked": [], "not_on_team": []}
     for r in rows:
-        who = by_persona.get(r["persona_id"]) or by_name.get(_key(r["ea_name"]))
+        who = who_is(r)
         if who is None:
             out["unlinked"].append(r)
             continue
@@ -234,17 +314,50 @@ def credited_lines(guild_id: int, season: int):
         if result is None:
             out["not_on_team"].append({**r, "discord_id": who})
             continue
-        out["credited"].append({**r, "discord_id": who, "result": result})
+        out["credited"].append({**r, "discord_id": who, "result": result, "ps": ps.get((r["ea_match_id"], r["persona_id"]))})
     return out
 
 
+def top_up(ps: float, mmr_now: int) -> int:
+    """The MMR top-up for one game: PS x 4, rounded, capped at a quarter of a
+    win at the player's rank (about 7 at D, 3 at S+)."""
+    cap = int(config.K_FACTORS[mmr.rank_for_mmr(mmr_now)]["win"] * PS_CAP_SHARE + 0.5)
+    raw = int(abs(ps) * PS_MMR_PER_POINT + 0.5) * (1 if ps >= 0 else -1)
+    return max(-cap, min(cap, raw))
+
+
+def score_matches(guild_id: int, ntf_match_ids, credited):
+    """Records the Performance Score of every credited player in these newly
+    matched NTF games, once each, and - when /performance_mmr is on - moves
+    their MMR by the top-up. Returns one entry per session for posting."""
+    if not ntf_match_ids:
+        return []
+    apply = bool((db.get_guild_config(guild_id) or {}).get("perf_mmr_on"))
+    sessions = db.ea_matched_sessions(guild_id, ntf_match_ids)
+    out = {}
+    for match_id in ntf_match_ids:
+        sid, number, mode = sessions[match_id]
+        entries = []
+        for line in credited:
+            if line["ntf_match_id"] != match_id or line["ps"] is None:
+                continue
+            stats = db.get_player_mode_stats(guild_id, line["discord_id"], mode)
+            entries.append((line["discord_id"], line["ps"], top_up(line["ps"], stats["mmr"])))
+        done = db.ea_record_performance(guild_id, match_id, mode, entries, apply)
+        if done:
+            bucket = out.setdefault(sid, {"session_no": number, "mode": mode, "applied": apply, "entries": []})
+            bucket["entries"].extend(done)
+    return list(out.values())
+
+
 def player_summary(guild_id: int, discord_id: int, season: int = None):
-    """One member's counted EA numbers for a season, or None if none yet."""
+    """One member's counted NTF-game EA numbers for a season, or None."""
     season = season or db.current_season(guild_id)
     mine = [r for r in credited_lines(guild_id, season)["credited"] if r["discord_id"] == discord_id]
     if not mine:
         return None
     ratings = [r["rating"] for r in mine if r["rating"] is not None]
+    scores = [r["ps"] for r in mine if r["ps"] is not None]
     return {
         "games": len(mine),
         "goals": sum(r["goals"] for r in mine),
@@ -253,14 +366,49 @@ def player_summary(guild_id: int, discord_id: int, season: int = None):
         "motm": sum(r["mom"] for r in mine),
         "clean_sheets": sum(r["clean_sheet"] for r in mine if r["pos"] in ("goalkeeper", "defender")),
         "saves": sum(r["saves"] for r in mine),
+        "avg_ps": round(sum(scores) / len(scores), 2) if scores else None,
+        "ps_games": len(scores),
     }
 
 
-def golden_boot(guild_id: int, season: int = None, limit: int = 10):
-    """Most goals in counted games this season. Ties: assists, then goals per game."""
+def _division_lines(guild_id: int, season: int):
+    """This season's division (EA league/playoff) lines for linked players,
+    each with 'discord_id' and 'result' W / D / L. Division games have no NTF
+    result to check against, so they go to whoever is linked to the name."""
+    who_is = _resolver(guild_id)
+    out = []
+    for r in db.ea_division_rows(guild_id, season):
+        who = who_is(r)
+        if who is None:
+            continue
+        mine, theirs = (r["score_a"], r["score_b"]) if _key(r["club_name"]) == _key(r["club_a"]) else (r["score_b"], r["score_a"])
+        out.append({**r, "discord_id": who, "result": "W" if mine > theirs else "L" if mine < theirs else "D"})
+    return out
+
+
+def division_summary(guild_id: int, discord_id: int, season: int = None):
     season = season or db.current_season(guild_id)
+    mine = [r for r in _division_lines(guild_id, season) if r["discord_id"] == discord_id]
+    if not mine:
+        return None
+    ratings = [r["rating"] for r in mine if r["rating"] is not None]
+    return {
+        "games": len(mine),
+        "wins": sum(r["result"] == "W" for r in mine), "draws": sum(r["result"] == "D" for r in mine),
+        "losses": sum(r["result"] == "L" for r in mine),
+        "goals": sum(r["goals"] for r in mine), "assists": sum(r["assists"] for r in mine),
+        "avg_rating": round(sum(ratings) / len(ratings), 2) if ratings else None,
+        "motm": sum(r["mom"] for r in mine),
+    }
+
+
+def golden_boot(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf"):
+    """Most goals this season - in NTF games (default) or division games.
+    Ties: assists, then goals per game."""
+    season = season or db.current_season(guild_id)
+    lines = _division_lines(guild_id, season) if kind == "division" else credited_lines(guild_id, season)["credited"]
     totals = {}
-    for r in credited_lines(guild_id, season)["credited"]:
+    for r in lines:
         t = totals.setdefault(r["discord_id"], {"discord_id": r["discord_id"], "goals": 0, "assists": 0, "games": 0})
         t["goals"] += r["goals"]; t["assists"] += r["assists"]; t["games"] += 1
     board = [t for t in totals.values() if t["goals"] > 0]
@@ -285,90 +433,91 @@ TIER_CUTS = (("S", 0.10), ("A", 0.30), ("B", 0.70), ("C", 0.90), ("D", 1.01))
 
 
 def tier_list(guild_id: int, season: int = None, min_games: int = TIER_MIN_GAMES):
-    """Players with at least min_games counted games, ranked fairly across
-    positions: each game's rating and goals+assists are compared with the
-    average for that position this season (a defender is judged against
-    defenders). Score = 60% rating vs position, 25% win rate in those games,
-    15% goals+assists vs position. Tiers by rank: top 10% S, next 20% A,
-    next 40% B, next 20% C, bottom 10% D.
-    Returns (tiers {letter: [player dicts]}, players short of min_games)."""
+    """Players with at least min_games counted NTF games, ranked on
+    70% average Performance Score (pulled towards 0 for few games: as if 5
+    extra games at 0 were played) and 30% win rate in those games.
+    Tiers by rank: top 10% S, next 20% A, middle 40% B, next 20% C, bottom 10% D.
+    Returns (tiers {letter: [player dicts]}, [(discord_id, games)] short of min_games)."""
     season = season or db.current_season(guild_id)
-    lines = credited_lines(guild_id, season)["credited"]
-    pos_rating, pos_ga = {}, {}
-    for r in lines:
-        if r["rating"] is not None:
-            pos_rating.setdefault(r["pos"], []).append(r["rating"])
-        pos_ga.setdefault(r["pos"], []).append(r["goals"] + r["assists"])
-    avg = lambda xs: sum(xs) / len(xs) if xs else 0
-    pos_rating = {k: avg(v) for k, v in pos_rating.items()}
-    pos_ga = {k: avg(v) for k, v in pos_ga.items()}
-
     per = {}
-    for r in lines:
-        p = per.setdefault(r["discord_id"], {"games": 0, "wins": 0, "rating_diff": [], "ga_diff": [], "ratings": []})
+    for r in credited_lines(guild_id, season)["credited"]:
+        p = per.setdefault(r["discord_id"], {"games": 0, "wins": 0, "ps": [], "ratings": []})
         p["games"] += 1
         p["wins"] += r["result"] == "win"
+        if r["ps"] is not None:
+            p["ps"].append(r["ps"])
         if r["rating"] is not None:
-            p["rating_diff"].append(r["rating"] - pos_rating.get(r["pos"], r["rating"]))
             p["ratings"].append(r["rating"])
-        p["ga_diff"].append(r["goals"] + r["assists"] - pos_ga.get(r["pos"], 0))
     eligible = {k: v for k, v in per.items() if v["games"] >= min_games}
     short = sorted(((k, v["games"]) for k, v in per.items() if v["games"] < min_games), key=lambda x: -x[1])
     if not eligible:
         return {}, short
-    rating_p = _percentiles({k: avg(v["rating_diff"]) for k, v in eligible.items()})
+    shrunk = {k: sum(v["ps"]) / (len(v["ps"]) + TIER_SHRINK_GAMES) for k, v in eligible.items()}
+    ps_p = _percentiles(shrunk)
     win_p = _percentiles({k: v["wins"] / v["games"] for k, v in eligible.items()})
-    ga_p = _percentiles({k: avg(v["ga_diff"]) for k, v in eligible.items()})
-    scored = sorted(eligible, key=lambda k: -(0.6 * rating_p[k] + 0.25 * win_p[k] + 0.15 * ga_p[k]))
+    scored = sorted(eligible, key=lambda k: -(TIER_PS_WEIGHT * ps_p[k] + TIER_WIN_WEIGHT * win_p[k]))
     tiers = {letter: [] for letter, _ in TIER_CUTS}
-    n = len(scored)
     for i, k in enumerate(scored):
-        letter = next(letter for letter, cut in TIER_CUTS if i / n < cut)
+        letter = next(letter for letter, cut in TIER_CUTS if i / len(scored) < cut)
         v = eligible[k]
         tiers[letter].append({
             "discord_id": k, "games": v["games"],
-            "avg_rating": round(avg(v["ratings"]), 2) if v["ratings"] else None,
+            "avg_ps": round(sum(v["ps"]) / len(v["ps"]), 2) if v["ps"] else None,
+            "avg_rating": round(sum(v["ratings"]) / len(v["ratings"]), 2) if v["ratings"] else None,
             "win_rate": round(100 * v["wins"] / v["games"]),
         })
     return tiers, short
 
 
+def links_overview(guild_id: int):
+    """Every link with how often this season that member's EA name turned up in
+    an NTF game they weren't on (a sign the link is wrong)."""
+    flagged = {}
+    for r in credited_lines(guild_id, db.current_season(guild_id))["not_on_team"]:
+        flagged[r["discord_id"]] = flagged.get(r["discord_id"], 0) + 1
+    return [{**l, "flags": flagged.get(l["discord_id"], 0)} for l in db.ea_get_links(guild_id)]
+
+
 def bookmarklet(webhook_url: str, clubs, platform, bot_id: int) -> str:
-    """The "Send to NTF" bookmark, for one or more clubs (EA shows one club per
-    page). Clicked anywhere but a club's EA friendlies page, it opens the first
-    club's. Clicked there, it reads that page and the other clubs' pages (the
-    browser opening them, as if each were opened by hand), joins the games and
-    sends them to the hidden inbox channel as one file, mentioning the bot so
-    it's always read. If EA won't let it read the other pages, it sends what it
-    has and opens the next club's page for another click instead."""
+    """The "Send to NTF" bookmark, for one or more clubs (EA shows one club and
+    one kind of game per page: friendlies, division league, division playoffs).
+    Clicked anywhere but one of those pages, it opens the first club's
+    friendlies. Clicked on one, it reads that page and all the others (the
+    browser opening them, as if each were opened by hand), tags each game with
+    its kind, and sends them to the hidden inbox channel as one file,
+    mentioning the bot so it's always read. If EA won't let it read the other
+    pages, it sends this one and opens the next for another click instead."""
     ids = club_ids(clubs)
-    urls = [ea_url(c, platform) for c in ids]
+    pages = [(c, k, ea_url(c, platform, k)) for c in ids for k in KINDS]
+    keys = [f"{c}|{PAGE_TYPES[k]}" for c, k, _ in pages]
+    kinds = {PAGE_TYPES[k]: k for k in KINDS}
     js = (
         "(()=>{"
-        f"const C={json.dumps(ids)},U={json.dumps(urls)},W={json.dumps(webhook_url)},K='ntfSent';"
-        "const here=new URLSearchParams(location.search);"
-        "if(!location.href.startsWith('https://proclubs.ea.com/api/fc/clubs/matches')||here.get('matchType')!=='friendlyMatch'"
-        "||!C.includes(here.get('clubIds'))){location.href=U[0];return}"
-        "const read=t=>{let i=t.search(/[\\[{]/);try{let d=JSON.parse(t.slice(i));return Array.isArray(d)?d:null}catch(e){return null}};"
-        "const mine=read((document.querySelector('pre')||document.body).innerText);"
+        f"const P={json.dumps(keys)},U={json.dumps([u for _, _, u in pages])},T={json.dumps(kinds)},"
+        f"W={json.dumps(webhook_url)},K='ntfSent';"
+        "const here=new URLSearchParams(location.search),cur=here.get('clubIds')+'|'+here.get('matchType');"
+        "if(!location.href.startsWith('https://proclubs.ea.com/api/fc/clubs/matches')||!P.includes(cur)){location.href=U[0];return}"
+        "const read=(t,type)=>{let i=t.search(/[\\[{]/);try{let d=JSON.parse(t.slice(i));"
+        "return Array.isArray(d)?d.map(g=>Object.assign(g,{_ntf_kind:T[type]})):null}catch(e){return null}};"
+        "const mine=read((document.querySelector('pre')||document.body).innerText,here.get('matchType'));"
         "if(!mine){alert('NTF: no stats on this page yet. Reload it, then click Send to NTF again.');return}"
-        "const send=(games,done,next)=>{const seen={},all=games.filter(g=>g&&!seen[g.matchId]&&(seen[g.matchId]=1));"
+        "const send=(games,done)=>{const seen={},all=games.filter(g=>g&&!seen[g.matchId]&&(seen[g.matchId]=1));"
         "if(!all.length){done();return}"
         "const f=new FormData();"
         f"f.append('payload_json',JSON.stringify({{content:'<@{bot_id}> EA stats: '+all.length+' games',allowed_mentions:{{users:['{bot_id}']}}}}));"
         "f.append('files[0]',new Blob([JSON.stringify(all)],{type:'application/json'}),'ea_matches.json');"
         "fetch(W,{method:'POST',body:f,mode:'no-cors'}).then(done)"
         ".catch(()=>alert('NTF: could not send. Press Ctrl+S to save this page, then use /ea_import in Discord.'))};"
-        "const cur=here.get('clubIds'),others=U.filter((u,i)=>C[i]!==cur);"
-        "Promise.all(others.map(u=>fetch(u,{credentials:'include'}).then(r=>r.ok?r.text():Promise.reject()).then(t=>read(t)||Promise.reject())))"
-        ".then(lists=>send([].concat(mine,...lists),()=>{try{sessionStorage.removeItem(K)}catch(e){}"
-        "alert('NTF: sent all '+C.length+' clubs. NTF will confirm in Discord.')}))"
+        "const finish=()=>{try{sessionStorage.removeItem(K)}catch(e){}alert('NTF: sent everything. NTF will confirm in Discord.')};"
+        "const others=P.map((p,i)=>[p,U[i]]).filter(x=>x[0]!==cur);"
+        "Promise.all(others.map(([p,u])=>fetch(u,{credentials:'include'}).then(r=>r.ok?r.text():Promise.reject())"
+        ".then(t=>read(t,p.split('|')[1])||Promise.reject())))"
+        ".then(lists=>send([].concat(mine,...lists),finish))"
         ".catch(()=>{let done=[];try{done=JSON.parse(sessionStorage.getItem(K)||'[]')}catch(e){}"
-        "if(!done.includes(cur))done.push(cur);const left=C.filter(c=>!done.includes(c));"
-        "send(mine,()=>{if(left.length){try{sessionStorage.setItem(K,JSON.stringify(done))}catch(e){}"
-        "alert('NTF: sent this club ('+done.length+' of '+C.length+'). Click Send to NTF again on the next page.');"
-        "location.href=U[C.indexOf(left[0])]}else{try{sessionStorage.removeItem(K)}catch(e){}"
-        "alert('NTF: sent all '+C.length+' clubs. NTF will confirm in Discord.')}})})"
+        "if(!done.includes(cur))done.push(cur);const left=P.filter(p=>!done.includes(p));"
+        "send(mine,()=>{if(!left.length){finish();return}try{sessionStorage.setItem(K,JSON.stringify(done))}catch(e){}"
+        "alert('NTF: sent page '+done.length+' of '+P.length+'. Click Send to NTF again on the next page.');"
+        "location.href=U[P.indexOf(left[0])]})})"
         "})()"
     )
     return "javascript:" + js

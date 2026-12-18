@@ -331,17 +331,36 @@ for the member linked to that EA name who played that NTF game.
 - `/ea_setup club_id:<ids>` (admin, once) — your clubs' EA ids separated by commas
   (e.g. `338654, 103917, 2528269`). Makes the hidden `#ea-stats-inbox`
   channel and gives you the **Send to NTF** bookmark, which reads every club's page
-  (EA shows one club per page) and only ever sends friendlies. Turn on **Message Content
+  (EA shows one club and one kind of game per page: friendlies, division league,
+  division playoffs). Turn on **Message Content
   Intent** in the Developer Portal too (the bot starts without it if it's off).
 - After a game night: click **Send to NTF** (it opens the club's EA page), then
   click it again on that page. NTF confirms in the inbox. The admin log reminds
   you when a session ends. `/ea_import` takes a saved copy of the page instead.
-- `/link_ea ea_name` — players link their EA name (admins can link anyone).
-  `/unlink_ea` removes it.
-- `/player_stats` shows goals, assists, average rating, MOTM and clean sheets.
-- `/golden_boot` — most goals this season (ties: assists, then goals per game).
-- `/tier_list` — S to D, 5+ counted games, ratings compared within each
-  position so defenders and keepers are judged fairly.
+- `/link_ea ea_name` — players link their EA name. If it's taken they're told,
+  and admins get a note; admins fix it with `/link_ea ea_name member:@them`,
+  which moves the name over. `/unlink_ea` removes a link; `/ea_links` (admin)
+  lists every link with ⚠️ on any that keeps turning up in games that member
+  didn't play. Fixing a link moves that season's stats with it.
+- **Performance Score (PS)**, per player per NTF game: their EA rating minus
+  the season's normal for their position, minus their team's average of the
+  same in that game. 0 = played to the team's level. Only players who played at
+  least half the game get one.
+- **MMR top-up** = PS × 4, capped at a quarter of a win at the player's rank,
+  on visible and hidden MMR, once per game, when that game's stats arrive.
+  `/performance_mmr on|off` (admin). Off (the default) is practice mode: the
+  admin log shows what MMR would have done.
+- `/player_stats` shows NTF games (goals, assists, rating, MOTM, clean sheets,
+  average PS) and **Division games** (EA league/playoff games vs other clubs:
+  goals, assists, rating, W-D-L). Division games are credited by EA link alone
+  (no NTF result to check) and count in the NTF season they were played in.
+- `/golden_boot [games]` — most goals this season in NTF games (default) or
+  Division games. Ties: assists, then goals per game.
+- `/tier_list` — 5+ counted NTF games. 70% average PS (pulled towards 0 for few
+  games, as if 5 extra games at 0), 30% win rate. Top 10% S, next 20% A, middle
+  40% B, next 20% C, bottom 10% D.
+- EA only keeps each club's last few games of each kind (5 on EA's NHL clubs):
+  send after every session.
 
 ## Hidden MMR (admins only)
 

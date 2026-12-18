@@ -39,11 +39,26 @@ def _ea_line(guild_id: int, discord_id: int, season_no: int = None):
         if s["clean_sheets"]:
             extras.append(f"🧤 {s['clean_sheets']} clean sheets")
         rating = f"⭐ {s['avg_rating']:.1f} avg rating · " if s["avg_rating"] is not None else ""
+        perf = (f"\n📈 Performance: {s['avg_ps']:+.2f} avg ({s['ps_games']} games)"
+                if s.get("avg_ps") is not None else "")
         return (f"{rating}⚽ {s['goals']} goals · 🅰️ {s['assists']} assists · {s['games']} games"
-                + ("\n" + " · ".join(extras) if extras else ""))
+                + ("\n" + " · ".join(extras) if extras else "") + perf)
     if season_no is None and not any(l["discord_id"] == discord_id for l in db.ea_get_links(guild_id)):
         return "*Link your EA name with `/link_ea` to show your goals, assists and ratings here.*"
     return None
+
+
+def _division_line(guild_id: int, discord_id: int, season_no: int = None):
+    try:
+        d = ea_stats.division_summary(guild_id, discord_id, season_no)
+    except Exception:
+        return None
+    if not d:
+        return None
+    rating = f"⭐ {d['avg_rating']:.1f} avg rating · " if d["avg_rating"] is not None else ""
+    motm = f"\n🏅 {d['motm']} MOTM" if d["motm"] else ""
+    return (f"{rating}⚽ {d['goals']} goals · 🅰️ {d['assists']} assists · {d['games']} games · "
+            f"{d['wins']}W {d['draws']}D {d['losses']}L{motm}")
 
 
 def build_profile_embed(guild_id: int, member, season_no: int = None):
@@ -108,7 +123,10 @@ def build_profile_embed(guild_id: int, member, season_no: int = None):
     embed.add_field(name=f"Season {season_no}" if past else "This season", value="\n".join(highlights), inline=False)
     ea_line = _ea_line(guild_id, member.id, season_no if past else None)
     if ea_line:
-        embed.add_field(name="📊 EA stats (NTF friendlies)", value=ea_line, inline=False)
+        embed.add_field(name="📊 NTF games (EA stats)", value=ea_line, inline=False)
+    division = _division_line(guild_id, member.id, season_no if past else None)
+    if division:
+        embed.add_field(name="🏟️ Division games (EA, vs other clubs)", value=division, inline=False)
     if p and p["is_captain"]:
         embed.set_footer(text="🎖️ Whitelisted captain")
     return embed
