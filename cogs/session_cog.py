@@ -1857,6 +1857,18 @@ class SessionCog(commands.Cog):
         }
 
         session_state = self.active_sessions[session_id]
+        # Why each captain was picked, for the admin log (18 Dec 2026): makes a
+        # surprising captain easy to explain (usually someone not being on the
+        # captain list in this server).
+        listed_in_queue = [p["discord_id"] for p in players if p.get("is_captain")]
+        why = []
+        for i, built_team in enumerate(built):
+            cap = built_team["captain"]
+            reason = "captain list" if cap.get("is_captain") else (
+                "stand-in, admin (nobody else left)" if cap.get("is_admin") else "stand-in, highest rated not on the list")
+            why.append(f"**{club_names[i]}**: <@{cap['discord_id']}> ({reason})")
+        captain_note = "🎖️ Captains — " + " · ".join(why) + (
+            "\nOn the captain list and in this queue: " + (", ".join(f"<@{d}>" for d in listed_in_queue) or "nobody"))
         db.set_session_categories(session_id, session_state["category_ids"])
         # derived from the rosters, so this only does anything if they changed
         await self._sync_bench_visibility(guild, session_state)
@@ -1911,6 +1923,7 @@ class SessionCog(commands.Cog):
         # the admin controls + live match status go right under that header line
         await self._post_admin_panel(guild, session_id)
 
+        await self._log_action(session_id, captain_note)
         return session_id
 
     # ------------------------------------------------------ per-game channels

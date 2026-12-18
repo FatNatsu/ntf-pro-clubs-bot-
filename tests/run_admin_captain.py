@@ -53,6 +53,9 @@ async def main():
     cap = st["teams"][a]["captain_id"]
     await cog.transfer_player(g, sid, st, cap, b); await settle()
     assert captains_of(st, cap) == []
+    # 4. the admin log says who captains and why, and who was on the list
+    note = next(m.content for m in x["adminlog"].messages if m.content and m.content.startswith("🎖️ Captains"))
+    assert note.count("(captain list)") == 2 and "On the captain list and in this queue: <@101>, <@102>" in note, note
     print("ADMIN CAPTAIN OK")
 
 
