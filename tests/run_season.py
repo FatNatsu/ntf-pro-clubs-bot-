@@ -49,7 +49,7 @@ async def main():
     bot.cogs = {"SessionCog": types.SimpleNamespace(active_sessions={1: {"guild_id": g.id}})}
     assert await season.run_reset(bot, g) is None and season.info(g.id)["number"] == 3
     # an expired clock reads as zero or less
-    db.upsert_guild_config(g.id, season_started_at=(datetime.datetime.utcnow() - datetime.timedelta(days=31)).isoformat(" "))
+    db.upsert_guild_config(g.id, season_started_at=(datetime.datetime.utcnow() - datetime.timedelta(days=config.SEASON_LENGTH_DAYS + 1)).isoformat(" "))
     assert season.info(g.id)["seconds_left"] < 0
     print("SEASON OK")
 asyncio.run(main())
