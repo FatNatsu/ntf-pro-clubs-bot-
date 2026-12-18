@@ -3070,6 +3070,7 @@ class SessionCog(commands.Cog):
 
             # remove from any other team they're currently on
             stripped_captaincy_of = None
+            stripped_team_id = None
             from_team_id = None
             for other_team_id, other_info in state["teams"].items():
                 if other_team_id != dest_team_id and player_id in other_info["on_field"]:
@@ -3078,16 +3079,15 @@ class SessionCog(commands.Cog):
                     from_team_id = other_team_id
 
                     # A captain who transfers away loses that team's captaincy -
-                    # they're no longer even rostered there, so it shouldn't
-                    # stay pointed at them. Admins are exempt: they already see
-                    # and can act on session-control regardless of captain
-                    # status, so there's nothing to strip for them functionally.
+                    # they're no longer even rostered there. Admins too (18 Dec
+                    # 2026): an admin captain moved to the other team kept the
+                    # old one, so he ended up captaining a team he wasn't playing
+                    # for. Admins can still use every team's captains' panel
+                    # without being captain.
                     if other_info["captain_id"] == player_id:
-                        transferred_member = guild.get_member(player_id)
-                        is_admin_player = bool(transferred_member and transferred_member.guild_permissions.manage_guild)
-                        if not is_admin_player:
-                            other_info["captain_id"] = None
-                            stripped_captaincy_of = other_info["club_name"]
+                        other_info["captain_id"] = None
+                        stripped_captaincy_of = other_info["club_name"]
+                        stripped_team_id = other_team_id
                     break
 
             dest_channel = guild.get_channel(state["teams"][dest_team_id]["voice_channel_id"])
@@ -3114,15 +3114,35 @@ class SessionCog(commands.Cog):
 
             club_name = state["teams"][dest_team_id]["club_name"]
             came_from = f" from **{state['teams'][from_team_id]['club_name']}**" if from_team_id is not None else ""
-            note = f" ⚠️ {stripped_captaincy_of} needs a new captain" if stripped_captaincy_of else ""
+            # a listed captain still on the old team takes over straight away
+            # (listed captains are never passed over); otherwise it needs one
+            successor = self._listed_captain_on(guild, state, stripped_team_id) if stripped_team_id is not None else None
+            note = (
+                "" if not stripped_captaincy_of or successor
+                else f" ⚠️ {stripped_captaincy_of} needs a new captain"
+            )
             self._note_team_event(
                 state, {dest_team_id, from_team_id}, f"🔄 <@{player_id}> transferred{came_from} to **{club_name}**{note}"
             )
-            await self._refresh_team_roster(session_id)
+            if successor:
+                await self.reassign_captain(guild, session_id, stripped_team_id, successor)
+            else:
+                await self._refresh_team_roster(session_id)
             if not moved:
                 await self._tell_to_join(guild, state, player_id, dest_channel, f"you've been moved onto **{club_name}**")
 
             return True, moved, reason
+
+    def _listed_captain_on(self, guild, state, team_id):
+        """The highest-rated player on the captain list still on this team's
+        roster, or None."""
+        listed = [
+            pid for pid in state["teams"][team_id]["on_field"]
+            if (db.get_player(guild.id, pid) or {}).get("is_captain")
+        ]
+        if not listed:
+            return None
+        return max(listed, key=lambda pid: db.balance_rating(guild.id, pid, state["mode"]))
 
     def _drags(self, state, player_id) -> bool:
         """Whether this player is dragged between calls: only the platforms in
