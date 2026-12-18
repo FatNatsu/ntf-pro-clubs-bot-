@@ -46,3 +46,19 @@ pl = [P(1, 900, admin=1), P(2, 800, admin=1)]
 t = tb.build_teams(pl, 2, initial_team_size=1)
 assert sorted(x["captain"]["discord_id"] for x in t) == [1, 2]
 print("ok")
+
+# Lots of NA and girls players in a 2-team game: their groups already make up
+# every team, which used to crash the session start (18 Dec 2026)
+pl = [P(i, 900 - i, na=1) for i in range(6)] + [dict(P(10 + i, 800 - i), is_girl=1) for i in range(6)] + [P(30, 500, 1)]
+t = tb.build_teams(pl, 2, initial_team_size=6)
+assert seated(t) == sorted(p["discord_id"] for p in pl), seated(t)
+# fuzz: a team never has an unlisted captain while one of its own players is on the captain list
+import random
+for trial in range(3000):
+    rnd = random.Random(trial)
+    T = rnd.choice([2, 4]); n = rnd.choice([12, 13, 16, 22, 24])
+    pl = [dict(P(i, rnd.randint(300, 1600), cap=int(rnd.random() < 0.2), na=int(rnd.random() < 0.15),
+                 admin=int(rnd.random() < 0.15)), is_girl=int(rnd.random() < 0.1)) for i in range(n)]
+    for x in tb.build_teams(pl, T, initial_team_size=max(1, n // T), max_team_size=11 if T == 2 else 7):
+        assert x["captain"]["is_captain"] or not any(m["is_captain"] for m in x["members"]), trial
+print("ok")

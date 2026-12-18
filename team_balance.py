@@ -120,7 +120,7 @@ def build_teams(queued_players: list, num_teams: int, initial_team_size: int = N
     # a team, so a non-listed captain only ever exists when none are spare.)
     for team in teams:
         spare = sorted([p for p in pool if p["is_captain"]], key=lambda p: -p["mmr"])
-        if len(spare) <= remaining_teams_needed or team["captain"]["is_captain"]:
+        if not spare or len(spare) <= max(0, remaining_teams_needed) or team["captain"]["is_captain"]:
             continue
         new_captain = spare[0]
         pool.remove(new_captain)
