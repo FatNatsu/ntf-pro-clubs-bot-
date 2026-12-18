@@ -36,6 +36,7 @@ async def main():
     await cog.club_stats(it, NTF)
     assert "No match history" in it.last
 
+    db.upsert_guild_config(g.id, ea_club_id="338654, 103917, 2528269")
     db.ea_set_link(g.id, 11, "Striker"); db.ea_set_link(g.id, 12, "Mid")
     now = int(time.time())
     games = [league("L1", now - 300, 3, 1, {"a": player("Striker", "forward", 8.4, goals=2, mom=1), "b": player("Mid", "midfielder", 7.0, assists=2)}),
@@ -69,12 +70,16 @@ async def main():
     sellers = [league("S1", now - 50, 2, 0, {"a": player("Striker", "forward", 7.9, goals=2)})]
     sellers[0]["clubs"] = {"2528269": {"details": {"name": "Sellers V2"}, "goals": "2"},
                            "999": {"details": {"name": "Some Other Club"}, "goals": "0"}}
-    sellers[0]["players"] = {"2528269": sellers[0]["players"]["338654"]}
+    # EA sends the opponents' players too - they must not make the opponent "ours"
+    sellers[0]["players"] = {"2528269": sellers[0]["players"]["338654"],
+                             "999": {"z": player("Rival", "forward", 6.0)}}
     ea_stats.import_games(g.id, json.dumps(sellers), "league")
     assert "Sellers V2" not in db.list_clubs(g.id)
     picks = [c.value for c in await cog.club_name_autocomplete(fakes.Interaction(g, fakes.Member(g, 1)), "sell")]
     assert picks == ["Sellers V2"], picks
-    assert "Some Other Club" not in [c.value for c in await cog.club_name_autocomplete(fakes.Interaction(g, fakes.Member(g, 1)), "")]
+    every = [c.value for c in await cog.club_name_autocomplete(fakes.Interaction(g, fakes.Member(g, 1)), "")]
+    assert "Some Other Club" not in every and "No Troll Fifa" in every and "Sellers V2" in every, every
+    assert sorted(db.ea_own_club_names(g.id)) == ["No Troll Fifa", "Sellers V2"]
     it = fakes.Interaction(g, fakes.Member(g, 1))
     await cog.club_stats(it, "Sellers V2")
     assert "1W - 0D - 0L" in dict(it.embeds[-1].fields)["🏟️ Division (EA, vs other clubs)"]

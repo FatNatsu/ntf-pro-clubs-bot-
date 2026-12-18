@@ -135,13 +135,13 @@ def parse(text, default_kind="friendly"):
                     "tackles": _int(p.get("tacklesmade")),
                     "tackle_attempts": _int(p.get("tackleattempts")),
                 })
-        (_, club_a, score_a), (_, club_b, score_b) = clubs
+        (id_a, club_a, score_a), (id_b, club_b, score_b) = clubs
         kind = raw.get("_ntf_kind") if raw.get("_ntf_kind") in KINDS else default_kind
         games.append({
             "kind": kind,
             "match_id": str(raw["matchId"]), "played_at": _int(raw.get("timestamp")),
             "club_a": club_a, "score_a": score_a, "club_b": club_b, "score_b": score_b,
-            "players": players,
+            "club_a_id": id_a, "club_b_id": id_b, "players": players,
         })
     if not games and data:
         raise ValueError("no EA matches in that data")
@@ -213,8 +213,12 @@ def import_games(guild_id: int, text, default_kind="friendly"):
     Returns a summary dict: received, new, matched, waiting, division_new,
     unlinked, not_on_team, performance [{session_no, mode, applied, entries}]."""
     games = parse(text, default_kind)
+    own = set(club_ids((db.get_guild_config(guild_id) or {}).get("ea_club_id")))
     new = division_new = 0
     for g in games:
+        for cid, name in ((g["club_a_id"], g["club_a"]), (g["club_b_id"], g["club_b"])):
+            if cid in own:
+                db.ea_remember_own_club(guild_id, cid, name)
         if g["kind"] != "friendly":
             g["season_number"] = _division_season(guild_id, g["played_at"])
         if db.ea_save_match(guild_id, g):

@@ -159,6 +159,13 @@ CREATE TABLE IF NOT EXISTS bot_mutes (
 );
 
 -- The Golden Crown winner of every season, per mode.
+CREATE TABLE IF NOT EXISTS ea_own_clubs (
+    guild_id        INTEGER NOT NULL,
+    club_id         TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    PRIMARY KEY (guild_id, club_id)
+);
+
 CREATE TABLE IF NOT EXISTS season_podium (
     guild_id        INTEGER NOT NULL,
     season_number   INTEGER NOT NULL,
@@ -1913,14 +1920,26 @@ def ea_division_rows(guild_id: int, season: int):
         ).fetchall()]
 
 
+def ea_remember_own_club(guild_id: int, club_id: str, name: str):
+    """Remembers the current EA name of one of this server's own clubs (one
+    of the ids given to /ea_setup), as seen in the stats sent."""
+    if not name:
+        return
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO ea_own_clubs (guild_id, club_id, name) VALUES (?, ?, ?) "
+            "ON CONFLICT(guild_id, club_id) DO UPDATE SET name=excluded.name",
+            (guild_id, str(club_id), name),
+        )
+
+
 def ea_own_club_names(guild_id: int) -> list:
-    """Names of this server's own EA clubs (the ones whose players' stats
-    were received - opponents never have player lines), e.g. a club only
-    used for division games that was never added to the NTF club list."""
+    """Names of this server's own EA clubs (the /ea_setup ids) - e.g. a club
+    only used for division games that was never added to the NTF club list.
+    Opponents are never included, though EA sends their players too."""
     with get_conn() as conn:
         return [r[0] for r in conn.execute(
-            "SELECT DISTINCT club_name FROM ea_player_stats WHERE guild_id=? AND club_name IS NOT NULL AND club_name<>''",
-            (guild_id,),
+            "SELECT name FROM ea_own_clubs WHERE guild_id=? ORDER BY name", (guild_id,)
         ).fetchall()]
 
 
