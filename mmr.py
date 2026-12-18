@@ -116,3 +116,47 @@ def apply_match_result(team_a_players: list, team_b_players: list, a_won: bool):
         k = k_factor_for_rating(p["mmr"], b_won)
         results[p["discord_id"]] = max(0, p["mmr"] + k if b_won else p["mmr"] - k)
     return results
+
+
+def hidden_changes(team_a: list, team_b: list, a_won: bool) -> dict:
+    """The skill-based hidden MMR change for every player in one game.
+    team_a / team_b: [{'discord_id', 'rating' (current hidden MMR), 'games'
+    (hidden games played in this mode so far)}]. Returns {discord_id: change}.
+    Each side's chance of winning comes from the gap between the teams'
+    average hidden MMR; everyone then moves K x (result - chance), with a
+    bigger K for players still in their first HIDDEN_NEW_GAMES games. A result
+    always moves a player at least 1 (up for a win, down for a loss)."""
+    if not team_a or not team_b:
+        return {}
+    avg_a = sum(p["rating"] for p in team_a) / len(team_a)
+    avg_b = sum(p["rating"] for p in team_b) / len(team_b)
+    chance_a = 1 / (1 + 10 ** ((avg_b - avg_a) / config.HIDDEN_SCALE))
+    out = {}
+    for players, chance, won in ((team_a, chance_a, a_won), (team_b, 1 - chance_a, not a_won)):
+        for p in players:
+            k = config.HIDDEN_K_NEW if (p.get("games") or 0) < config.HIDDEN_NEW_GAMES else config.HIDDEN_K
+            change = round(k * ((1 if won else 0) - chance))
+            out[p["discord_id"]] = max(1, change) if won else min(-1, change)
+    return out
+
+
+def replay_hidden(games: list, start: int = None) -> dict:
+    """Rebuilds hidden MMR from history. games: in the order they were played,
+    each {'mode', 'team_a': [ids], 'team_b': [ids], 'a_won', 'extra': {id: change}}
+    ('extra' = Performance Score top-ups given after that game). Everyone
+    starts at `start` (the starting MMR). Returns {(discord_id, mode): (rating, games)}."""
+    start = config.STARTING_MMR if start is None else start
+    state = {}
+    for g in games:
+        mode = g["mode"]
+        def side(ids):
+            return [{"discord_id": i, "rating": state.get((i, mode), (start, 0))[0],
+                     "games": state.get((i, mode), (start, 0))[1]} for i in ids]
+        changes = hidden_changes(side(g["team_a"]), side(g["team_b"]), g["a_won"])
+        for i, change in changes.items():
+            rating, played = state.get((i, mode), (start, 0))
+            state[(i, mode)] = (max(0, rating + change), played + 1)
+        for i, change in (g.get("extra") or {}).items():
+            rating, played = state.get((i, mode), (start, 0))
+            state[(i, mode)] = (max(0, rating + change), played)
+    return state

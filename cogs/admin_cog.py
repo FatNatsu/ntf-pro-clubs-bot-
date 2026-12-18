@@ -63,6 +63,72 @@ class ConfirmSeasonResetView(discord.ui.View):
         await interaction.response.edit_message(content="Cancelled — no changes made.", view=None)
 
 
+def hidden_rebuild_preview(guild_id: int):
+    """Replays every real result through the skill-based hidden MMR.
+    Returns (values, embeds): values to apply, and one preview embed per mode
+    listing each real player's hidden MMR now -> rebuilt. Nothing is changed."""
+    values = mmr_module.replay_hidden(db.hidden_history(guild_id))
+    embeds = []
+    for mode in ("rivals", "league"):
+        rows = []
+        for (pid, m), (rating, games) in values.items():
+            if m != mode or pid <= 0:
+                continue
+            now = db.balance_rating(guild_id, pid, mode)
+            rows.append((rating, pid, now, games))
+        if not rows:
+            continue
+        rows.sort(reverse=True)
+        lines = [f"`{i:>2}.` <@{pid}> {now} → **{rating}** ({rating - now:+d}) · {games} games"
+                 for i, (rating, pid, now, games) in enumerate(rows, start=1)]
+        body = ""
+        for ln in lines:
+            if len(body) + len(ln) + 1 > 3900:
+                body += f"\n…and {len(lines) - body.count(chr(10)) - 1} more"
+                break
+            body += ("\n" if body else "") + ln
+        embed = discord.Embed(title=f"🔒 Hidden MMR rebuild preview — {mode.title()}", description=body, color=ui.accent(mode))
+        embed.set_footer(text=f"{len(rows)} players · now → rebuilt (change) · ordered by rebuilt value. Nothing has changed yet.")
+        embeds.append(embed)
+    return values, embeds
+
+
+class ConfirmHiddenRebuildView(discord.ui.View):
+    def __init__(self, admin_id: int):
+        super().__init__(timeout=300)
+        self.admin_id = admin_id
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.admin_id:
+            await interaction.response.send_message("Only the admin who ran this can confirm it.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Apply rebuilt hidden MMR", style=discord.ButtonStyle.danger, emoji="🔒")
+    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True)
+        session_cog = interaction.client.get_cog("SessionCog")
+        if session_cog and any(s["guild_id"] == interaction.guild_id for s in session_cog.active_sessions.values()):
+            await interaction.edit_original_response(content="A session is running. Apply this after it ends. Nothing was changed.", view=None)
+            return
+        try:
+            await asyncio.to_thread(backup.make_backup, "pre-hidden-rebuild")
+        except Exception:
+            await interaction.edit_original_response(content="⚠️ The backup failed, so nothing was changed. Check the server's disk space.", view=None)
+            return
+        # worked out again now, so any result reported since the preview is included
+        values = mmr_module.replay_hidden(db.hidden_history(interaction.guild_id))
+        count = db.apply_hidden_rebuild(interaction.guild_id, values)
+        await alerts.notify_admins(interaction.guild, f"🔒 <@{interaction.user.id}> rebuilt hidden MMR from match history ({count} player rows). A backup was taken first.")
+        await interaction.edit_original_response(
+            content=f"✅ Hidden MMR rebuilt for {count} player rows (a backup was taken first). Teams are balanced on the new values from the next session. "
+                    f"Visible MMR, wins, losses and the leaderboard are unchanged.", view=None)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.edit_message(content="Cancelled — no changes made.", view=None)
+
+
 class AdminCog(commands.Cog):
     """Club name pool + captain whitelist + result overrides.
     Everything here is scoped to the server you run it in, and requires
@@ -468,6 +534,21 @@ class AdminCog(commands.Cog):
             f"🔒 {member.mention}'s hidden **{mode}** MMR is now **{max(0, value)}**. Their visible MMR and record are unchanged.",
             ephemeral=True,
         )
+
+    @app_commands.command(name="hidden_mmr_rebuild", description="[Admin] Preview hidden MMR rebuilt from match history with the skill formula, then apply")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def hidden_mmr_rebuild(self, interaction: discord.Interaction):
+        values, embeds = hidden_rebuild_preview(interaction.guild_id)
+        if not embeds:
+            await interaction.response.send_message("No recorded results to rebuild from yet.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            content="🔒 **Preview only — nothing has changed.** This replays every recorded bot game (test sessions excluded) through "
+                    "the skill-based hidden MMR: a team's chance of winning comes from both teams' hidden MMR, and results move "
+                    "players by how surprising they were. Any hidden MMR set by hand with `/hidden_mmr_set` is replaced for "
+                    "players with games. Visible MMR, records and the leaderboard are never touched. Press **Apply** to use it "
+                    "(a backup is taken first).",
+            embeds=embeds[:10], view=ConfirmHiddenRebuildView(interaction.user.id), ephemeral=True)
 
     @app_commands.command(name="register_everyone", description="[Admin] Add every current server member to the leaderboard at the starting MMR")
     @app_commands.checks.has_permissions(manage_guild=True)

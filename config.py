@@ -124,6 +124,17 @@ K_FACTORS = {
     "S+": {"win": 10, "loss": 24},
 }
 
+# Hidden MMR (the balancing rating, never shown to players) - skill-based
+# since 18 Dec 2026 (Founder): before each game the two teams' average hidden
+# MMR gives each side's chance of winning; the result then moves everyone by
+# K x (result - chance). Beating a stronger team gains a lot, beating a weaker
+# one little; a player who wins half their games stays put however often they
+# play. New players move faster until the bot has learned them.
+HIDDEN_K = 24                 # most an established player can move in one game
+HIDDEN_K_NEW = 40             # ... for their first HIDDEN_NEW_GAMES games in that mode
+HIDDEN_NEW_GAMES = 10
+HIDDEN_SCALE = 400            # a 400 MMR gap between team averages = about 10-to-1 odds
+
 # Rank floor thresholds, low to high. Starting MMR (500) lands new players
 # in D. Top is S+ at 1500 MMR.
 RANK_THRESHOLDS = [

@@ -383,17 +383,35 @@ for the member linked to that EA name who played that NTF game.
 
 ## Hidden MMR (admins only)
 
-Every player has a second rating per mode that seasons never reset. It moves
-by the same amount as the visible MMR after every result, and it is what
-teams and sub picks are balanced on, so a new season where everyone shows the
-starting MMR still gets even teams. It never appears on the leaderboard, in
-`/rank` or in match posts.
+Every player has a second rating per mode that seasons never reset. It is
+what teams and sub picks are balanced on, so a new season where everyone shows
+the starting MMR still gets even teams. It never appears on the leaderboard,
+in `/rank` or in match posts.
+
+**Skill-based since 18 Dec 2026.** It used to copy the visible MMR's change,
+and since a ladder win pays more than a loss costs, an average player who
+played a lot climbed above a better player who played less. Now, before each
+game, the two teams' average hidden MMR gives each side's chance of winning,
+and the result moves every player by `K x (result - chance)`:
+- even teams: +-12; a favourite (100 MMR higher) winning: +9 / -9; the
+  underdog winning: +15 / -15. Never more than 24 a game (`HIDDEN_K`).
+- a player's first 10 games in a mode (`HIDDEN_NEW_GAMES`) use 40
+  (`HIDDEN_K_NEW`), so new players find their level fast.
+- a result always moves a player at least 1, up for a win, down for a loss.
+- Performance Score top-ups (when switched on) still nudge it.
+- undoing a result takes back exactly the hidden change it made.
 
 - `/hidden_mmr mode:<mode> [member]` — private view: hidden MMR, where the
   player finished last season, and this season's MMR. Without a member it
   lists the top 25.
 - `/hidden_mmr_set member mode value` — set it by hand, for example from an
   old season's leaderboard. Visible MMR and records are not changed.
+- `/hidden_mmr_rebuild` — replays every recorded bot game (test sessions
+  left out) through the skill formula from the starting MMR and shows each
+  player's hidden MMR now -> rebuilt. Nothing changes until an admin presses
+  **Apply** (refused while a session runs; a backup is taken first). Visible
+  MMR, records and the leaderboard are never touched. Hand-set values are
+  replaced for players with games.
 
 ## Tests
 

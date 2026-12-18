@@ -274,6 +274,12 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # column already exists
         try:
+            # the exact hidden MMR change a result made (skill-based since
+            # 18 Dec 2026), so an undo reverses it precisely; NULL on older rows
+            conn.execute("ALTER TABLE match_participants ADD COLUMN hidden_delta INTEGER")
+        except sqlite3.OperationalError:
+            pass  # column already exists
+        try:
             conn.execute("ALTER TABLE guild_config ADD COLUMN admin_log_channel_id INTEGER")
         except sqlite3.OperationalError:
             pass  # column already exists
@@ -288,7 +294,9 @@ def init_db():
         # hidden_mmr: a second rating per mode that seasons never reset - used
         # only to build fair teams (NULL = same as mmr, nothing recorded yet).
         # last_season_mmr: where the player's visible MMR finished last season.
-        for column in ("hidden_mmr INTEGER", "last_season_mmr INTEGER"):
+        # hidden_games: games counted in the hidden MMR (never reset) - new
+        # players move faster until they've played HIDDEN_NEW_GAMES.
+        for column in ("hidden_mmr INTEGER", "last_season_mmr INTEGER", "hidden_games INTEGER NOT NULL DEFAULT 0"):
             try:
                 conn.execute(f"ALTER TABLE player_mode_stats ADD COLUMN {column}")
             except sqlite3.OperationalError:
@@ -542,6 +550,77 @@ def update_mode_mmr(guild_id: int, discord_id: int, mode: str, new_mmr: int, won
                 f"UPDATE player_mode_stats SET {hidden}, mmr=?, losses=losses+1 WHERE guild_id=? AND discord_id=? AND mode=?",
                 (new_mmr, new_mmr, guild_id, discord_id, mode),
             )
+
+
+def _row_get(row, key):
+    try:
+        return row[key]
+    except (IndexError, KeyError):
+        return None
+
+
+def _hidden_undo(p):
+    """What to take back off the hidden MMR when undoing a result: the exact
+    skill-based change if recorded, else (older results) the ladder change."""
+    h = _row_get(p, "hidden_delta")
+    return h if h is not None else p["mmr_delta"]
+
+
+def hidden_history(guild_id: int) -> list:
+    """Every real (non-test) result in play order, for rebuilding hidden MMR:
+    [{'match_id', 'mode', 'team_a': [ids], 'team_b': [ids], 'a_won', 'extra'}].
+    'extra' holds the Performance Score top-ups actually applied to that game."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT mp.match_id, mp.mode, mp.player_id, mp.team_id, mp.result FROM match_participants mp "
+            "JOIN matches m ON m.id = mp.match_id WHERE mp.guild_id=? AND m.status='reported' AND mp.mode IS NOT NULL "
+            "ORDER BY COALESCE(m.reported_at, mp.created_at), m.id, mp.id",
+            (guild_id,),
+        ).fetchall()
+        perf = {}
+        try:
+            for r in conn.execute(
+                "SELECT ntf_match_id, discord_id, mmr_delta FROM ea_performance WHERE guild_id=? AND applied=1", (guild_id,)
+            ).fetchall():
+                perf.setdefault(r[0], {})[r[1]] = r[2]
+        except sqlite3.OperationalError:
+            pass
+    games, order = {}, []
+    for r in rows:
+        g = games.get(r["match_id"])
+        if g is None:
+            g = games[r["match_id"]] = {"match_id": r["match_id"], "mode": r["mode"], "teams": {}, "winner": None,
+                                        "extra": perf.get(r["match_id"], {})}
+            order.append(r["match_id"])
+        g["teams"].setdefault(r["team_id"], []).append(r["player_id"])
+        if r["result"] == "win":
+            g["winner"] = r["team_id"]
+    out = []
+    for mid in order:
+        g = games[mid]
+        if len(g["teams"]) != 2 or g["winner"] is None:
+            continue
+        (ta, a_ids), (tb, b_ids) = sorted(g["teams"].items())
+        out.append({"match_id": mid, "mode": g["mode"], "team_a": a_ids, "team_b": b_ids,
+                    "a_won": g["winner"] == ta, "extra": g["extra"]})
+    return out
+
+
+def apply_hidden_rebuild(guild_id: int, values: dict) -> int:
+    """Writes rebuilt hidden MMR: values {(discord_id, mode): (rating, games)},
+    all in one transaction. Visible MMR, wins and losses are not touched.
+    Returns how many players were updated."""
+    with get_conn() as conn:
+        for (pid, mode), (rating, games) in values.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO player_mode_stats (guild_id, discord_id, mode, mmr) VALUES (?, ?, ?, ?)",
+                (guild_id, pid, mode, config.STARTING_MMR),
+            )
+            conn.execute(
+                "UPDATE player_mode_stats SET hidden_mmr=?, hidden_games=? WHERE guild_id=? AND discord_id=? AND mode=?",
+                (max(0, rating), games, guild_id, pid, mode),
+            )
+    return len(values)
 
 
 def balance_rating(guild_id: int, discord_id: int, mode: str) -> int:
@@ -1284,23 +1363,46 @@ def record_match_result(match_id, winner_team_id, score_a, score_b, went_to_pens
         winner_ids = set(team_a_player_ids if a_won else team_b_player_ids)
         season_row = conn.execute("SELECT season_number FROM sessions WHERE id=?", (session_id,)).fetchone()
         season = season_row[0] if season_row and season_row[0] else current_season(guild_id)
-        hidden = "hidden_mmr=MAX(0, COALESCE(hidden_mmr, mmr) + (? - mmr))"
-        for pid, value in new_mmr.items():
+        for pid in new_mmr:
             conn.execute(
                 "INSERT OR IGNORE INTO player_mode_stats (guild_id, discord_id, mode, mmr) VALUES (?, ?, ?, ?)",
                 (guild_id, pid, mode, config.STARTING_MMR),
             )
+        # hidden MMR (the balancing rating) is skill-based: worked out from
+        # both teams' hidden MMR before this game, not copied from the ladder
+        def _side(ids):
+            out = []
+            for pid in ids:
+                if pid not in new_mmr:
+                    continue
+                r = conn.execute(
+                    "SELECT COALESCE(hidden_mmr, mmr) AS rating, COALESCE(hidden_games, 0) AS games FROM player_mode_stats "
+                    "WHERE guild_id=? AND discord_id=? AND mode=?", (guild_id, pid, mode)).fetchone()
+                out.append({"discord_id": pid, "rating": r["rating"], "games": r["games"]})
+            return out
+        import mmr as _mmr
+        hidden_deltas = _mmr.hidden_changes(_side(team_a_player_ids), _side(team_b_player_ids), bool(a_won))
+        for pid, value in new_mmr.items():
             counter = "wins=wins+1" if pid in winner_ids else "losses=losses+1"
-            conn.execute(
-                f"UPDATE player_mode_stats SET {hidden}, mmr=?, {counter} WHERE guild_id=? AND discord_id=? AND mode=?",
-                (value, value, guild_id, pid, mode),
-            )
+            if pid in hidden_deltas:
+                conn.execute(
+                    f"UPDATE player_mode_stats SET hidden_mmr=MAX(0, COALESCE(hidden_mmr, mmr) + ?), "
+                    f"hidden_games=COALESCE(hidden_games, 0) + 1, mmr=?, {counter} WHERE guild_id=? AND discord_id=? AND mode=?",
+                    (hidden_deltas[pid], value, guild_id, pid, mode),
+                )
+            else:
+                conn.execute(
+                    f"UPDATE player_mode_stats SET hidden_mmr=COALESCE(hidden_mmr, mmr), mmr=?, {counter} "
+                    f"WHERE guild_id=? AND discord_id=? AND mode=?",
+                    (value, guild_id, pid, mode),
+                )
         for team_id, club, ids, won in ((team_a_id, club_a, team_a_player_ids, a_won), (team_b_id, club_b, team_b_player_ids, not a_won)):
             for pid in ids:
                 conn.execute(
-                    "INSERT INTO match_participants (guild_id, match_id, session_id, player_id, team_id, club_name, result, mmr_delta, mode, season_number) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (guild_id, match_id, session_id, pid, team_id, club, "win" if won else "loss", mmr_deltas.get(pid, 0), mode, season),
+                    "INSERT INTO match_participants (guild_id, match_id, session_id, player_id, team_id, club_name, result, mmr_delta, mode, season_number, hidden_delta) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (guild_id, match_id, session_id, pid, team_id, club, "win" if won else "loss", mmr_deltas.get(pid, 0), mode, season,
+                     hidden_deltas.get(pid)),
                 )
             conn.execute(
                 "INSERT INTO club_match_results (guild_id, match_id, club_name, result, mode, season_number) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1362,16 +1464,20 @@ def undo_match_result(match_id):
                 if p["result"] == "win":
                     conn.execute(
                         "UPDATE player_mode_stats SET mmr=MAX(0, mmr-?), wins=MAX(0, wins-1), "
-                        "hidden_mmr=CASE WHEN hidden_mmr IS NULL THEN NULL ELSE MAX(0, hidden_mmr-?) END "
+                        "hidden_mmr=CASE WHEN hidden_mmr IS NULL THEN NULL ELSE MAX(0, hidden_mmr-?) END, "
+                        "hidden_games=CASE WHEN ? THEN MAX(0, COALESCE(hidden_games, 0) - 1) ELSE hidden_games END "
                         "WHERE guild_id=? AND discord_id=? AND mode=?",
-                        (p["mmr_delta"], p["mmr_delta"], p["guild_id"], p["player_id"], mode),
+                        (p["mmr_delta"], _hidden_undo(p), 1 if _row_get(p, "hidden_delta") is not None else 0,
+                         p["guild_id"], p["player_id"], mode),
                     )
                 else:
                     conn.execute(
                         "UPDATE player_mode_stats SET mmr=MAX(0, mmr-?), losses=MAX(0, losses-1), "
-                        "hidden_mmr=CASE WHEN hidden_mmr IS NULL THEN NULL ELSE MAX(0, hidden_mmr-?) END "
+                        "hidden_mmr=CASE WHEN hidden_mmr IS NULL THEN NULL ELSE MAX(0, hidden_mmr-?) END, "
+                        "hidden_games=CASE WHEN ? THEN MAX(0, COALESCE(hidden_games, 0) - 1) ELSE hidden_games END "
                         "WHERE guild_id=? AND discord_id=? AND mode=?",
-                        (p["mmr_delta"], p["mmr_delta"], p["guild_id"], p["player_id"], mode),
+                        (p["mmr_delta"], _hidden_undo(p), 1 if _row_get(p, "hidden_delta") is not None else 0,
+                         p["guild_id"], p["player_id"], mode),
                     )
             affected.append(p["player_id"])
 
