@@ -253,6 +253,21 @@ class EACog(commands.Cog):
                 "`/link_ea ea_name member`)\n" + "\n".join(lines))
         await interaction.response.send_message(text[:1990], ephemeral=True)
 
+    @app_commands.command(name="ea_unmatched", description="[Admin] See which EA friendlies didn't match an NTF result, and why")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def ea_unmatched(self, interaction: discord.Interaction):
+        rows = ea_stats.explain_unmatched(interaction.guild_id)
+        if not rows:
+            await interaction.response.send_message("✅ Every EA friendly received so far is matched to an NTF result.", ephemeral=True)
+            return
+        lines = []
+        for r in rows:
+            g = r["game"]
+            lines.append(f"• <t:{g['played_at']}:f> **{g['club_a']} {g['score_a']}-{g['score_b']} {g['club_b']}** — {r['reason']}")
+        await interaction.response.send_message(
+            ("⏳ **EA friendlies not matched yet** (newest first, times in your time zone):\n" + "\n".join(lines))[:1990],
+            ephemeral=True)
+
     @app_commands.command(name="performance_mmr", description="[Admin] Turn Performance Score MMR top-ups on, or back to practice mode")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def performance_mmr(self, interaction: discord.Interaction, setting: Literal["on", "off"]):

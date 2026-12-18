@@ -252,4 +252,14 @@ assert db.ea_set_link(G, 50, "Ghost", force=True) is None
 assert {l["discord_id"] for l in db.ea_get_links(G) if l["ea_name"] == "Ghost"} == {50}
 over = {l["discord_id"]: l["flags"] for l in ea_stats.links_overview(G)}
 assert over[50] >= 1 and 99 not in over, over      # "Ghost" keeps turning up in games 50 didn't play
+
+# ---- /ea_unmatched explains each unmatched friendly
+sid9 = db.create_session(G, "rivals")
+A9, B9 = db.create_team(sid9, NTF, 1), db.create_team(sid9, TFP, 6)
+result(sid9, A9, B9, NTF_IDS, TFP_IDS, 3, 1)           # NTF result 3-1...
+wrong = game("W1", int(time.time()) - 5, {"338654": (NTF, 3), "103917": (TFP, 2)}, {})   # ...EA says 3-2
+ea_stats.import_games(G, json.dumps([wrong]))
+why = {r["game"]["ea_match_id"]: r["reason"] for r in ea_stats.explain_unmatched(G, limit=50)}
+assert "but in EA it was No Troll Fifa vs Randoms FC" in why["E3"], why["E3"]
+assert why["W1"].startswith("different score: NTF has"), why["W1"]
 print("EA STATS OK")

@@ -1896,3 +1896,20 @@ def ea_record_performance(guild_id: int, ntf_match_id: int, mode: str, entries, 
 def ea_performance_rows(guild_id: int):
     with get_conn() as conn:
         return [dict(r) for r in conn.execute("SELECT * FROM ea_performance WHERE guild_id=?", (guild_id,)).fetchall()]
+
+
+def ea_nearby_results(guild_id: int, start: str, end: str):
+    """Every reported NTF result between two UTC times (test sessions too),
+    with both clubs, for explaining why an EA game didn't match."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT m.id, m.score_a, m.score_b, m.went_to_pens, m.winner_team_id, m.team_a_id, m.team_b_id, "
+            "m.reported_at, ta.club_name AS club_a, tb.club_name AS club_b, COALESCE(s.season_session_no, s.id) AS session_no, "
+            "EXISTS (SELECT 1 FROM match_participants mp WHERE mp.match_id = m.id) AS real_game, "
+            "EXISTS (SELECT 1 FROM ea_matches e WHERE e.guild_id = s.guild_id AND e.ntf_match_id = m.id) AS taken "
+            "FROM matches m JOIN sessions s ON s.id = m.session_id "
+            "JOIN teams ta ON ta.id = m.team_a_id JOIN teams tb ON tb.id = m.team_b_id "
+            "WHERE s.guild_id=? AND m.status='reported' AND m.reported_at BETWEEN ? AND ?",
+            (guild_id, start, end),
+        ).fetchall()
+        return [dict(r) for r in rows]

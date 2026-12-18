@@ -528,3 +528,39 @@ def bookmarklet(webhook_url: str, clubs, platform, bot_id: int) -> str:
         "})()"
     )
     return "javascript:" + js
+
+
+def explain_unmatched(guild_id: int, limit: int = 10):
+    """For each EA friendly that hasn't matched (newest first): the nearest NTF
+    result within 12 hours either side and why it isn't a match.
+    Returns [{game, nearest or None, reason}]."""
+    out = []
+    for g in sorted(db.ea_unmatched(guild_id), key=lambda r: -r["played_at"])[:limit]:
+        played = _utc(g["played_at"])
+        nearby = db.ea_nearby_results(guild_id, _sql_time(played - timedelta(hours=12)), _sql_time(played + timedelta(hours=12)))
+        game = {k: g[k] for k in ("club_a", "score_a", "club_b", "score_b", "played_at")}
+        if not nearby:
+            out.append({"game": g, "nearest": None, "reason": "no NTF result within 12 hours: probably not an NTF game"})
+            continue
+        gap = lambda r: (datetime.strptime(r["reported_at"], "%Y-%m-%d %H:%M:%S") - played).total_seconds() / 60
+        same_clubs = [r for r in nearby if {_key(r["club_a"]), _key(r["club_b"])} == {_key(g["club_a"]), _key(g["club_b"])}]
+        open_ones = [r for r in same_clubs if r["real_game"] and not r["taken"]]
+        best = min(open_ones or same_clubs or nearby, key=lambda r: abs(gap(r)))
+        minutes = round(gap(best))
+        if not same_clubs:
+            reason = (f"the NTF teams around then were named {best['club_a']} and {best['club_b']}, but in EA it was "
+                      f"{g['club_a']} vs {g['club_b']}")
+        elif not open_ones:
+            reason = ("every NTF result between these clubs around then is already matched to another EA game, or was a "
+                      "test session — probably a game outside NTF")
+        elif not score_fits(game, best):
+            reason = (f"different score: NTF has {best['club_a']} {best['score_a']}-{best['score_b']} {best['club_b']}"
+                      + (" (penalties)" if best["went_to_pens"] else ""))
+        elif minutes < -MATCH_WINDOW_BEFORE.total_seconds() / 60 or minutes > MATCH_WINDOW_AFTER.total_seconds() / 60:
+            reason = (f"reported {abs(minutes)} minutes {'after' if minutes > 0 else 'before'} EA's time, outside the "
+                      f"{int(MATCH_WINDOW_BEFORE.total_seconds() // 60)} min before / "
+                      f"{int(MATCH_WINDOW_AFTER.total_seconds() // 3600)} hours after window")
+        else:
+            reason = "it should match: send the stats again"
+        out.append({"game": g, "nearest": {**best, "minutes": minutes}, "reason": reason})
+    return out
