@@ -361,6 +361,8 @@ for the member linked to that EA name who played that NTF game.
   Division games. Ties: assists, then goals per game.
 - `/golden_playmaker [games]` — most assists this season, same choice. Ties: goals,
   then assists per game.
+- `/golden_glove [games]` — most clean sheets in goal (goalkeepers only), same
+  choice. Ties: saves, then clean sheets per game.
 - **📊 ntf-tier-list** channel (made by `/ntf_setup`, top level and read-only like
   the leaderboard): one live tier list per season, updated every time stats are
   sent; last season's stays as its final.

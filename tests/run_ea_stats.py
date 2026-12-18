@@ -276,4 +276,17 @@ try:
     assert [r["discord_id"] for r in ea_stats.golden_boot(G)] == [3, 2]  # golden boot unchanged
 finally:
     ea_stats.credited_lines = real
+
+# ---- Golden Glove: clean sheets in goal only; ties on saves
+gl = [{"discord_id": 1, "pos": "goalkeeper", "clean_sheet": 1, "saves": 3}, {"discord_id": 1, "pos": "goalkeeper", "clean_sheet": 0, "saves": 5},
+      {"discord_id": 2, "pos": "goalkeeper", "clean_sheet": 1, "saves": 9},
+      {"discord_id": 3, "pos": "defender", "clean_sheet": 1, "saves": 0}, {"discord_id": 3, "pos": "defender", "clean_sheet": 1, "saves": 0},
+      {"discord_id": 4, "pos": "goalkeeper", "clean_sheet": 0, "saves": 20}]
+ea_stats.credited_lines = lambda g, s: {"credited": gl, "unlinked": [], "not_on_team": []}
+try:
+    board = ea_stats.golden_glove(G)
+    assert [(r["discord_id"], r["clean_sheets"], r["saves"]) for r in board] == [(2, 1, 9), (1, 1, 8)], board
+    # a defender's clean sheets and a keeper with none don't make the Golden Glove
+finally:
+    ea_stats.credited_lines = real
 print("EA STATS OK")

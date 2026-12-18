@@ -410,6 +410,23 @@ def playmaker(guild_id: int, season: int = None, limit: int = 10, kind: str = "n
     return board[:limit]
 
 
+def golden_glove(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf"):
+    """Most clean sheets this season in goal (games played as goalkeeper only),
+    in NTF games (default) or division games. Ties: saves, then clean sheets
+    per game in goal."""
+    season = season or db.current_season(guild_id)
+    lines = _division_lines(guild_id, season) if kind == "division" else credited_lines(guild_id, season)["credited"]
+    totals = {}
+    for r in lines:
+        if r["pos"] != "goalkeeper":
+            continue
+        t = totals.setdefault(r["discord_id"], {"discord_id": r["discord_id"], "clean_sheets": 0, "saves": 0, "games": 0})
+        t["clean_sheets"] += r["clean_sheet"]; t["saves"] += r["saves"]; t["games"] += 1
+    board = [t for t in totals.values() if t["clean_sheets"] > 0]
+    board.sort(key=lambda t: (-t["clean_sheets"], -t["saves"], -(t["clean_sheets"] / t["games"])))
+    return board[:limit]
+
+
 def golden_boot(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf", include_scoreless: bool = False):
     """Most goals this season - in NTF games (default) or division games.
     Ties: assists, then goals per game."""
