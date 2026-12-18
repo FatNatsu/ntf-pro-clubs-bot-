@@ -129,9 +129,79 @@ def build_profile_embed(guild_id: int, member, season_no: int = None):
     division = _division_line(guild_id, member.id, season_no if past else None)
     if division:
         embed.add_field(name="🏟️ Division games (EA, vs other clubs)", value=division, inline=False)
+    if ea_line or division:
+        embed.add_field(name="\u200b", value="📋 Full season stats (passing, shooting, defending): `/stats`", inline=False)
     if p and p["is_captain"]:
         embed.set_footer(text="🎖️ Whitelisted captain")
     return embed
+
+
+def _n(value, suffix=""):
+    return "–" if value is None else f"{value:g}{suffix}" if isinstance(value, float) else f"{value}{suffix}"
+
+
+def build_stats_card(guild_id: int, member, kind: str = "ntf"):
+    """The Premier League style season card for one player (/stats)."""
+    season_no = db.current_season(guild_id)
+    division = kind == "division"
+    c = ea_stats.player_card(guild_id, member.id, kind)
+    title = f"📊 {member.display_name} — Season {season_no} · {'Division games' if division else 'NTF games'}"
+    embed = discord.Embed(title=title, color=ui.accent("neutral"))
+    if not c:
+        linked = any(l["discord_id"] == member.id for l in db.ea_get_links(guild_id))
+        embed.description = (
+            ("No division games with stats this season yet." if division else "No NTF games with EA stats this season yet.")
+            if linked else "Not linked yet — use `/link_ea` with your exact EA name so your stats count."
+        )
+        return embed
+    head = [x for x in (c["position"] and f"{c['position']} (most games)",
+                        c["avg_rating"] is not None and f"⭐ **{c['avg_rating']}** avg rating",
+                        f"🏅 {c['motm']} MOTM") if x]
+    embed.description = " · ".join(head)
+    record = f"{c['wins']}W {c['draws']}D {c['losses']}L" if division or c["draws"] else f"{c['wins']}W {c['losses']}L"
+    embed.add_field(name="🗓️ Appearances", value=f"{c['games']} games · {c['minutes']:,} mins · {record}", inline=False)
+    attack = [f"{c['goals']} goals · {c['assists']} assists · **{c['ga']} G+A**",
+              f"{_n(c['goals_pg'])} goals per game · {_n(c['assists_pg'])} assists per game"]
+    if c["shots"] is not None:
+        attack.append(f"{c['shots']} shots · {_n(c['conversion'], '%')} scored")
+    embed.add_field(name="⚽ Attacking", value="\n".join(attack), inline=False)
+    if c["pass_attempts"]:
+        embed.add_field(name="🎯 Passing", value=f"{c['passes']:,} / {c['pass_attempts']:,} passes · **{c['pass_pct']}% completion**\n"
+                                                f"{_n(c['passes_pg'])} passes per game", inline=False)
+    if c["tackle_attempts"]:
+        embed.add_field(name="🛡️ Defending", value=f"{c['tackles']} / {c['tackle_attempts']} tackles · **{c['tackle_pct']}% success**\n"
+                                                  f"{_n(c['tackles_pg'])} tackles per game", inline=False)
+    if c["gk_games"]:
+        gk = f"{c['saves']} saves · {c['clean_sheets']} clean sheets · {c['gk_games']} games in goal"
+        if c["conceded_pg"] is not None:
+            gk += f"\n{_n(c['conceded_pg'])} goals conceded per game"
+        embed.add_field(name="🧤 Goalkeeping", value=gk, inline=False)
+    if c["red_cards"] is not None:
+        embed.add_field(name="🟥 Discipline", value=f"{c['red_cards']} red card{'s' if c['red_cards'] != 1 else ''}", inline=False)
+    note = "Season totals, not averages of each game's %. Per-game numbers count a sub's minutes as part of a game."
+    if c["shots"] is None or c["shot_games"] < c["games"]:
+        note += " Passing, shots and cards only from games sent after 18 Dec."
+    embed.set_footer(text=note)
+    return embed
+
+
+class StatsCardView(discord.ui.View):
+    """NTF games / Division games switch under /stats."""
+
+    def __init__(self, guild_id: int, member, kind: str = "ntf"):
+        super().__init__(timeout=600)
+        self.guild_id, self.member = guild_id, member
+        for value, label in (("ntf", "NTF games"), ("division", "Division games")):
+            button = discord.ui.Button(label=label, style=discord.ButtonStyle.primary if value == kind else discord.ButtonStyle.secondary,
+                                       disabled=value == kind)
+            button.callback = self._switch(value)
+            self.add_item(button)
+
+    def _switch(self, kind):
+        async def callback(interaction: discord.Interaction):
+            await interaction.response.edit_message(embed=build_stats_card(self.guild_id, self.member, kind),
+                                                    view=StatsCardView(self.guild_id, self.member, kind))
+        return callback
 
 
 class ProfileSeasonView(discord.ui.View):
@@ -180,6 +250,13 @@ class StatsCog(commands.Cog):
             await interaction.response.send_message(embed=embed, view=ProfileSeasonView(guild_id, member, past))
         else:
             await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="stats", description="Full season stats from EA: attacking, passing, defending, goalkeeping")
+    @app_commands.describe(member="Whose stats (default: you)")
+    async def stats(self, interaction: discord.Interaction, member: discord.Member = None):
+        member = member or interaction.user
+        await interaction.response.send_message(embed=build_stats_card(interaction.guild_id, member, "ntf"),
+                                                view=StatsCardView(interaction.guild_id, member, "ntf"))
 
     @app_commands.command(name="head_to_head", description="Compare two players' record specifically against each other")
     async def head_to_head(self, interaction: discord.Interaction, player_a: discord.Member, player_b: discord.Member = None):
@@ -268,6 +345,13 @@ class StatsCog(commands.Cog):
                     rows.append(f"{icon} Most {label}: <@{leaders[key]['discord_id']}> ({leaders[key]['value']})")
             if leaders["rating"]:
                 rows.append(f"🔥 Best rating: <@{leaders['rating']['discord_id']}> ({leaders['rating']['value']} avg)")
+            style = ea_stats.club_style(guild_id, club_name, kind)
+            if style:
+                bits = [f"🎯 {style['pass_pct']}% passing" if style["pass_pct"] is not None else None,
+                        f"🛡️ {style['tackle_pct']}% tackles won" if style["tackle_pct"] is not None else None,
+                        f"👟 {style['shots_pg']} shots per game" if style["shots_pg"] is not None else None]
+                if any(bits):
+                    rows.append(" · ".join(b for b in bits if b))
             embed.add_field(name=title, value="\n".join(rows) or "*no stats yet*", inline=False)
         top_player = db.get_club_top_player(guild_id, club_name)
         if top_player:

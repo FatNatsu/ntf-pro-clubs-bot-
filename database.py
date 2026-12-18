@@ -367,8 +367,11 @@ def init_db():
                 conn.execute(f"ALTER TABLE ea_matches ADD COLUMN {column}")
             except sqlite3.OperationalError:
                 pass  # column already exists
-        # tackles (18 Dec 2026): games received before this show 0
-        for column in ("tackles INTEGER NOT NULL DEFAULT 0", "tackle_attempts INTEGER NOT NULL DEFAULT 0"):
+        # tackles (18 Dec 2026): games received before this show 0. Passes,
+        # shots, red cards and goals conceded (18 Dec 2026, later): NULL for
+        # games received before, so those games are left out of them, not 0.
+        for column in ("tackles INTEGER NOT NULL DEFAULT 0", "tackle_attempts INTEGER NOT NULL DEFAULT 0",
+                       "passes INTEGER", "pass_attempts INTEGER", "shots INTEGER", "red_cards INTEGER", "conceded INTEGER"):
             try:
                 conn.execute(f"ALTER TABLE ea_player_stats ADD COLUMN {column}")
             except sqlite3.OperationalError:
@@ -1962,11 +1965,13 @@ def ea_save_match(guild_id: int, m: dict) -> bool:
         for p in m["players"]:
             conn.execute(
                 "INSERT OR IGNORE INTO ea_player_stats (guild_id, ea_match_id, persona_id, ea_name, club_name, pos, rating, "
-                "goals, assists, mom, saves, clean_sheet, seconds, tackles, tackle_attempts) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "goals, assists, mom, saves, clean_sheet, seconds, tackles, tackle_attempts, "
+                "passes, pass_attempts, shots, red_cards, conceded) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (guild_id, m["match_id"], p["persona_id"], p["name"], p["club_name"], p["pos"], p["rating"],
                  p["goals"], p["assists"], p["mom"], p["saves"], p["clean_sheet"], p["seconds"],
-                 p.get("tackles", 0), p.get("tackle_attempts", 0)),
+                 p.get("tackles", 0), p.get("tackle_attempts", 0),
+                 p.get("passes"), p.get("pass_attempts"), p.get("shots"), p.get("red_cards"), p.get("conceded")),
             )
         return True
 
@@ -2006,6 +2011,22 @@ def ea_candidate_results(guild_id: int, start: str, end: str):
             (guild_id, start, end),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def ea_game_lengths(guild_id: int, ea_match_ids) -> dict:
+    """{ea_match_id: longest secondsPlayed by anyone in it} - a game's length,
+    for turning minutes played into full-game equivalents."""
+    ids = list(set(ea_match_ids))
+    out = {}
+    with get_conn() as conn:
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            for r in conn.execute(
+                f"SELECT ea_match_id, MAX(seconds) FROM ea_player_stats WHERE guild_id=? AND ea_match_id IN ({','.join('?' * len(chunk))}) "
+                "GROUP BY ea_match_id", (guild_id, *chunk)
+            ).fetchall():
+                out[r[0]] = r[1] or 0
+    return out
 
 
 def ea_season_rows(guild_id: int, season: int):

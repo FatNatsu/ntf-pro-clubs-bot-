@@ -44,6 +44,16 @@ class SeasonCog(commands.Cog):
             await leaderboard_utils.refresh_leaderboard_channel(self.bot, guild)  # shows the countdown
             return
 
+        # once after every start: redraw the leaderboard so a new look (or a
+        # new season length) shows straight away, not after the next result
+        refreshed = self.__dict__.setdefault("_redrawn", set())
+        if guild.id not in refreshed:
+            refreshed.add(guild.id)
+            try:
+                await leaderboard_utils.refresh_leaderboard_channel(self.bot, guild)
+            except Exception:
+                log.warning("start-up leaderboard redraw failed in guild %s", guild.id, exc_info=True)
+
         current = season.info(guild.id)
         if current["seconds_left"] <= 0:
             result = await season.run_reset(self.bot, guild, expected_number=current["number"])

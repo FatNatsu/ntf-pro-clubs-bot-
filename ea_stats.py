@@ -134,6 +134,11 @@ def parse(text, default_kind="friendly"):
                     "seconds": _int(p.get("secondsPlayed")),
                     "tackles": _int(p.get("tacklesmade")),
                     "tackle_attempts": _int(p.get("tackleattempts")),
+                    "passes": _int(p.get("passesmade")),
+                    "pass_attempts": _int(p.get("passattempts")),
+                    "shots": _int(p.get("shots")),
+                    "red_cards": _int(p.get("redcards")),
+                    "conceded": _int(p.get("goalsconceded")),
                 })
         (id_a, club_a, score_a), (id_b, club_b, score_b) = clubs
         kind = raw.get("_ntf_kind") if raw.get("_ntf_kind") in KINDS else default_kind
@@ -376,6 +381,95 @@ def player_summary(guild_id: int, discord_id: int, season: int = None):
         "ps_games": len(scores),
         "tackles": sum(r.get("tackles") or 0 for r in mine),
         "tackle_attempts": sum(r.get("tackle_attempts") or 0 for r in mine),
+    }
+
+
+POSITION_NAMES = {"goalkeeper": "Goalkeeper", "defender": "Defender", "midfielder": "Midfielder", "forward": "Forward"}
+
+
+def _pct(made, attempts):
+    return round(100 * made / attempts) if attempts else None
+
+
+def player_card(guild_id: int, discord_id: int, kind: str = "ntf", season: int = None):
+    """A member's full season stats, Premier League style, from NTF games
+    (default) or division games. Totals over the season (82% = all passes
+    completed / all attempted), per-game numbers over full-game equivalents
+    (a 10-minute sub counts as a fraction of a game). Stats EA only started
+    giving us later (passes, shots, red cards, goals conceded) use only the
+    games that have them. None if nothing is recorded."""
+    season = season or db.current_season(guild_id)
+    mine = [r for r in _lines(guild_id, season, kind) if r["discord_id"] == discord_id]
+    if not mine:
+        return None
+    lengths = db.ea_game_lengths(guild_id, [r["ea_match_id"] for r in mine])
+
+    def share(r):
+        length = lengths.get(r["ea_match_id"]) or 0
+        return min(1.0, (r["seconds"] or 0) / length) if length else 1.0
+
+    def per_game(total, lines):
+        full = sum(share(r) for r in lines)
+        return round(total / full, 2) if full >= 0.5 else None
+
+    def results(r):
+        res = r.get("result")
+        return {"win": "W", "loss": "L"}.get(res, res)
+
+    positions = {}
+    for r in mine:
+        positions[r["pos"]] = positions.get(r["pos"], 0) + 1
+    main_pos = max(positions, key=lambda p: (positions[p], p)) if positions else None
+    ratings = [r["rating"] for r in mine if r["rating"] is not None]
+    goals = sum(r["goals"] for r in mine)
+    assists = sum(r["assists"] for r in mine)
+    tracked = [r for r in mine if r.get("pass_attempts") is not None]            # newer games: passes, shots, cards, conceded
+    tackle_lines = [r for r in mine if r.get("pass_attempts") is not None or (r.get("tackle_attempts") or 0) > 0]
+    shots = sum(r["shots"] or 0 for r in tracked)
+    goals_tracked = sum(r["goals"] for r in tracked)
+    passes = sum(r["passes"] or 0 for r in tracked)
+    pass_attempts = sum(r["pass_attempts"] or 0 for r in tracked)
+    tackles = sum(r.get("tackles") or 0 for r in tackle_lines)
+    tackle_attempts = sum(r.get("tackle_attempts") or 0 for r in tackle_lines)
+    gk = [r for r in mine if r["pos"] == "goalkeeper"]
+    gk_tracked = [r for r in gk if r.get("conceded") is not None]
+    res = [results(r) for r in mine]
+    return {
+        "games": len(mine), "minutes": round(sum((r["seconds"] or 0) for r in mine) / 60),
+        "wins": res.count("W"), "draws": res.count("D"), "losses": res.count("L"),
+        "position": POSITION_NAMES.get(main_pos, (main_pos or "").title() or None),
+        "avg_rating": round(sum(ratings) / len(ratings), 1) if ratings else None,
+        "motm": sum(r["mom"] for r in mine),
+        "goals": goals, "assists": assists, "ga": goals + assists,
+        "goals_pg": per_game(goals, mine), "assists_pg": per_game(assists, mine),
+        "shots": shots if tracked else None, "shot_games": len(tracked),
+        "conversion": _pct(goals_tracked, shots) if tracked else None,
+        "passes": passes if tracked else None, "pass_attempts": pass_attempts if tracked else None,
+        "pass_pct": _pct(passes, pass_attempts) if tracked else None,
+        "passes_pg": per_game(passes, tracked) if tracked else None,
+        "tackles": tackles if tackle_lines else None, "tackle_attempts": tackle_attempts if tackle_lines else None,
+        "tackle_pct": _pct(tackles, tackle_attempts) if tackle_lines else None,
+        "tackles_pg": per_game(tackles, tackle_lines) if tackle_lines else None,
+        "gk_games": len(gk), "saves": sum(r["saves"] for r in gk), "clean_sheets": sum(r["clean_sheet"] for r in gk),
+        "conceded_pg": per_game(sum(r["conceded"] for r in gk_tracked), gk_tracked) if gk_tracked else None,
+        "red_cards": sum(r["red_cards"] or 0 for r in tracked) if tracked else None,
+    }
+
+
+def club_style(guild_id: int, club_name: str, kind: str = "ntf", season: int = None):
+    """A club's season totals over its linked players' lines: pass %, tackle %
+    and shots per game (games that have those stats only). None if none."""
+    me = _key(club_name)
+    lines = [r for r in _lines(guild_id, season, kind) if _key(r["club_name"]) == me]
+    tracked = [r for r in lines if r.get("pass_attempts") is not None]
+    if not tracked:
+        return None
+    games = len({r["ea_match_id"] for r in tracked})
+    return {
+        "pass_pct": _pct(sum(r["passes"] or 0 for r in tracked), sum(r["pass_attempts"] or 0 for r in tracked)),
+        "tackle_pct": _pct(sum(r.get("tackles") or 0 for r in tracked), sum(r.get("tackle_attempts") or 0 for r in tracked)),
+        "shots_pg": round(sum(r["shots"] or 0 for r in tracked) / games, 1) if games else None,
+        "games": games,
     }
 
 

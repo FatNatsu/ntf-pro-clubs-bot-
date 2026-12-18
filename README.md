@@ -236,6 +236,7 @@ The shared helpers are in `ui.py`.
 /rank [member]                    → leaderboard position (#4 of 23), MMR, W/L, MMR to the spot above
 /leaderboard                      → top 10 by MMR for a mode, with the season countdown
 /player_stats [member]            → rank, record, last-10 form, best club, most-played-with teammate
+/stats [member]                    → Premier League style season card from EA (buttons: NTF games / Division games): appearances, minutes, W-D-L, goals, assists, G+A, per-game rates (a sub counts as part of a game), shots and conversion, pass completion, tackles and success, goalkeeping, red cards. Percentages are season totals; passes, shots, cards and goals conceded count from games sent after 18 Dec 2026
 /club_stats club_name:<name>      → club card (the picker also lists your division-only EA clubs, e.g. Sellers V2): bot-game record and form (unplayed modes hidden), EA division W-D-L, goals and form, EA stat leaders (goals, assists, MOTM, best rating) for bot and division games, top player
 ```
 🏆 #leaderboard also keeps one message permanently up to date, refreshed

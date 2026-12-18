@@ -64,11 +64,20 @@ async def main():
     start = datetime.datetime.utcnow() - datetime.timedelta(days=config.SEASON_LENGTH_DAYS) + datetime.timedelta(hours=2)
     db.upsert_guild_config(g.id, season_started_at=start.isoformat(" "), season_warned=0)
     cog = season_cog.SeasonCog.__new__(season_cog.SeasonCog); cog.bot = bot
+    redraws = []
+    real_refresh = season_cog.leaderboard_utils.refresh_leaderboard_channel
+    async def counting_refresh(b, guild):
+        redraws.append(guild.id)
+        return await real_refresh(b, guild)
+    season_cog.leaderboard_utils.refresh_leaderboard_channel = counting_refresh
     await cog._check(g)
+    assert redraws == [g.id], redraws          # the leaderboard is redrawn once after a start...
     assert not db.get_guild_config(g.id).get("season_warned"), "a failed warning must be retried"
     del arch.send  # back to the working send
     await cog._check(g)
     assert db.get_guild_config(g.id).get("season_warned") == 1
+    assert redraws == [g.id], redraws          # ...and not again on every 10-minute check
+    season_cog.leaderboard_utils.refresh_leaderboard_channel = real_refresh
     assert any("ends in less than" in (m.content or "") for m in arch.messages)
     print("SEASON SAFETY OK")
 
