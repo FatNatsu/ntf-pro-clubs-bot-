@@ -225,6 +225,7 @@ class EACog(commands.Cog):
         await interaction.response.send_message(
             f"🔗 {who} EA name is now **{ea_name}**{moved}. Games already sent this season count straight away; "
             "new ones count once they're sent to NTF.", ephemeral=True)
+        await self.refresh_tier_channel(interaction.guild)  # their games already sent count now
 
     async def _admin_note(self, guild, text):
         cfg = db.get_guild_config(guild.id) or {}
@@ -273,6 +274,8 @@ class EACog(commands.Cog):
             return
         removed = db.ea_remove_link(interaction.guild_id, target.id)
         await interaction.response.send_message("🔗 Unlinked." if removed else "No EA name was linked.", ephemeral=True)
+        if removed:
+            await self.refresh_tier_channel(interaction.guild)
 
     # ------------------------------------------------------------------ boards
     @app_commands.command(name="golden_boot", description="Most goals this season: NTF games, or division games vs other clubs")
