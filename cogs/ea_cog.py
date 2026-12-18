@@ -268,6 +268,19 @@ class EACog(commands.Cog):
             ("⏳ **EA friendlies not matched yet** (newest first, times in your time zone):\n" + "\n".join(lines))[:1990],
             ephemeral=True)
 
+    @app_commands.command(name="require_ea_link", description="[Admin] Only players who've linked their EA name can join the queue")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def require_ea_link(self, interaction: discord.Interaction, setting: Literal["on", "off"]):
+        db.upsert_guild_config(interaction.guild_id, ea_link_required=1 if setting == "on" else 0)
+        unlinked_note = ""
+        if setting == "on":
+            linked = {l["discord_id"] for l in db.ea_get_links(interaction.guild_id)}
+            unlinked_note = f" {len(linked)} player(s) are linked so far."
+        await interaction.response.send_message(
+            ("🔗 **On:** only players who've linked their EA name (`/link_ea`) can join the queue. Anyone already "
+             "queued stays queued; anyone else is told how to link." + unlinked_note) if setting == "on" else
+            "🔓 **Off:** anyone can join the queue, linked or not.", ephemeral=True)
+
     @app_commands.command(name="performance_mmr", description="[Admin] Turn Performance Score MMR top-ups on, or back to practice mode")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def performance_mmr(self, interaction: discord.Interaction, setting: Literal["on", "off"]):

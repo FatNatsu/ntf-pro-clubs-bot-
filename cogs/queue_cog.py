@@ -450,6 +450,18 @@ class QueueCog(commands.Cog):
             )
             return
 
+        # EA link required to queue (Founder, 18 Dec 2026): stats can only count
+        # for linked players. Switched with /require_ea_link. Anyone already
+        # queued stays queued.
+        if user.id not in state["ready"] and (db.get_guild_config(guild.id) or {}).get("ea_link_required") \
+                and not any(l["discord_id"] == user.id for l in db.ea_get_links(guild.id)):
+            await interaction.response.send_message(
+                "🔗 **Link your EA name first.** Type `/link_ea` and enter your name exactly as it shows in EA FC, "
+                "then join again. It's how your goals, assists and ratings count.",
+                ephemeral=True,
+            )
+            return
+
         if len(state["ready"]) >= config.QUEUE_CAP[mode] and user.id not in state["ready"]:
             await interaction.response.send_message("That queue just filled up — wait for the next one!", ephemeral=True)
             return

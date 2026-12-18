@@ -329,7 +329,7 @@ def init_db():
         # hidden channel + webhook the "Send to NTF" bookmark posts into.
         for column in ("ea_club_id TEXT", "ea_platform TEXT", "ea_inbox_channel_id INTEGER", "ea_webhook_id INTEGER",
                        "perf_mmr_on INTEGER", "tier_channel_id INTEGER", "tier_message_id INTEGER",
-                       "tier_message_season INTEGER"):
+                       "tier_message_season INTEGER", "ea_link_required INTEGER"):
             try:
                 conn.execute(f"ALTER TABLE guild_config ADD COLUMN {column}")
             except sqlite3.OperationalError:

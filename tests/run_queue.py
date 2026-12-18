@@ -28,6 +28,16 @@ async def main():
     admin = g.add_member(900, admin=True)
     users = [g.add_member(100 + i) for i in range(30)]
     ready = lambda u, mode="league": cog.handle_ready(fakes.Interaction(g, u), mode, "PC")
+    # EA link required: an unlinked player is told to link and isn't queued; linked joins fine; off again = anyone
+    db.upsert_guild_config(g.id, ea_link_required=1)
+    it = fakes.Interaction(g, users[0]); await cog.handle_ready(it, "rivals", "PC")
+    assert "Link your EA name first" in it.replies[-1][0] and users[0].id not in cog._mode_state(g.id, "rivals")["ready"]
+    db.ea_set_link(g.id, users[0].id, "Somebody")
+    await cog.handle_ready(fakes.Interaction(g, users[0]), "rivals", "PC")
+    assert users[0].id in cog._mode_state(g.id, "rivals")["ready"]
+    await cog.handle_leave(fakes.Interaction(g, users[0]))
+    assert users[0].id not in cog._mode_state(g.id, "rivals")["ready"]
+    db.upsert_guild_config(g.id, ea_link_required=0)
     for u in users[:20]: await ready(u)
     rmsg = cog._mode_state(g.id, "league")["message"]; rv = cog._mode_state(g.id, "league")["view"]
     assert rmsg.embeds[0].image == "attachment://ready_check_league.jpg" and rmsg.embeds[-1].colour == ui.accent("league")
