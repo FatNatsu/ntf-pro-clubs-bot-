@@ -341,6 +341,12 @@ def init_db():
                 conn.execute(f"ALTER TABLE ea_matches ADD COLUMN {column}")
             except sqlite3.OperationalError:
                 pass  # column already exists
+        # tackles (18 Dec 2026): games received before this show 0
+        for column in ("tackles INTEGER NOT NULL DEFAULT 0", "tackle_attempts INTEGER NOT NULL DEFAULT 0"):
+            try:
+                conn.execute(f"ALTER TABLE ea_player_stats ADD COLUMN {column}")
+            except sqlite3.OperationalError:
+                pass  # column already exists
         try:
             conn.execute("ALTER TABLE guild_config ADD COLUMN history_channel_id INTEGER")
         except sqlite3.OperationalError:
@@ -1777,9 +1783,11 @@ def ea_save_match(guild_id: int, m: dict) -> bool:
         for p in m["players"]:
             conn.execute(
                 "INSERT OR IGNORE INTO ea_player_stats (guild_id, ea_match_id, persona_id, ea_name, club_name, pos, rating, "
-                "goals, assists, mom, saves, clean_sheet, seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "goals, assists, mom, saves, clean_sheet, seconds, tackles, tackle_attempts) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (guild_id, m["match_id"], p["persona_id"], p["name"], p["club_name"], p["pos"], p["rating"],
-                 p["goals"], p["assists"], p["mom"], p["saves"], p["clean_sheet"], p["seconds"]),
+                 p["goals"], p["assists"], p["mom"], p["saves"], p["clean_sheet"], p["seconds"],
+                 p.get("tackles", 0), p.get("tackle_attempts", 0)),
             )
         return True
 

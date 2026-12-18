@@ -289,4 +289,22 @@ try:
     # a defender's clean sheets and a keeper with none don't make the Golden Glove
 finally:
     ea_stats.credited_lines = real
+
+# ---- tackles are read from EA; Golden Wall (defenders) and Golden Ball (MOTM)
+tg = game("T1", int(time.time()) - 3, {"338654": (NTF, 0), "555": ("Elsewhere", 0)}, {
+    "338654": {"PT": dict(player("Tank", "defender", 7.2), tacklesmade="6", tackleattempts="8")}})
+assert ea_stats.parse(json.dumps([tg]))[0]["players"][0]["tackles"] == 6
+wl = [{"discord_id": 1, "pos": "defender", "tackles": 5, "tackle_attempts": 10, "mom": 0, "rating": 7.0},
+      {"discord_id": 2, "pos": "defender", "tackles": 5, "tackle_attempts": 6, "mom": 1, "rating": 8.0},
+      {"discord_id": 3, "pos": "midfielder", "tackles": 12, "tackle_attempts": 12, "mom": 1, "rating": 9.0},
+      {"discord_id": 3, "pos": "midfielder", "tackles": 0, "tackle_attempts": 0, "mom": 1, "rating": 7.0},
+      {"discord_id": 4, "pos": "forward", "tackles": 0, "tackle_attempts": 0, "mom": 1, "rating": 9.5}]
+ea_stats.credited_lines = lambda g, s: {"credited": wl, "unlinked": [], "not_on_team": []}
+try:
+    wall = ea_stats.golden_wall(G)
+    assert [(r["discord_id"], r["success"]) for r in wall] == [(2, 83), (1, 50)], wall    # tie on 5 -> better success; midfielder out
+    ball = ea_stats.golden_ball(G)
+    assert [r["discord_id"] for r in ball] == [3, 4, 2], ball                              # 2 MOTM first; then 1 each by rating
+finally:
+    ea_stats.credited_lines = real
 print("EA STATS OK")

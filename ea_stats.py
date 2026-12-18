@@ -132,6 +132,8 @@ def parse(text, default_kind="friendly"):
                     "saves": _int(p.get("saves")),
                     "clean_sheet": 1 if _int(p.get("cleansheetsany")) > 0 else 0,
                     "seconds": _int(p.get("secondsPlayed")),
+                    "tackles": _int(p.get("tacklesmade")),
+                    "tackle_attempts": _int(p.get("tackleattempts")),
                 })
         (_, club_a, score_a), (_, club_b, score_b) = clubs
         kind = raw.get("_ntf_kind") if raw.get("_ntf_kind") in KINDS else default_kind
@@ -368,6 +370,8 @@ def player_summary(guild_id: int, discord_id: int, season: int = None):
         "saves": sum(r["saves"] for r in mine),
         "avg_ps": round(sum(scores) / len(scores), 2) if scores else None,
         "ps_games": len(scores),
+        "tackles": sum(r.get("tackles") or 0 for r in mine),
+        "tackle_attempts": sum(r.get("tackle_attempts") or 0 for r in mine),
     }
 
 
@@ -407,6 +411,45 @@ def playmaker(guild_id: int, season: int = None, limit: int = 10, kind: str = "n
     Ties: goals, then assists per game."""
     board = [t for t in golden_boot(guild_id, season, limit=None, kind=kind, include_scoreless=True) if t["assists"] > 0]
     board.sort(key=lambda t: (-t["assists"], -t["goals"], -(t["assists"] / t["games"])))
+    return board[:limit]
+
+
+def _lines(guild_id: int, season: int, kind: str):
+    season = season or db.current_season(guild_id)
+    return _division_lines(guild_id, season) if kind == "division" else credited_lines(guild_id, season)["credited"]
+
+
+def golden_wall(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf"):
+    """Most tackles won as a defender this season (games played at the back
+    only), in NTF games (default) or division games. Ties: tackle success
+    rate, then tackles per game."""
+    totals = {}
+    for r in _lines(guild_id, season, kind):
+        if r["pos"] != "defender":
+            continue
+        t = totals.setdefault(r["discord_id"], {"discord_id": r["discord_id"], "tackles": 0, "attempts": 0, "games": 0})
+        t["tackles"] += r.get("tackles") or 0; t["attempts"] += r.get("tackle_attempts") or 0; t["games"] += 1
+    board = [t for t in totals.values() if t["tackles"] > 0]
+    for t in board:
+        t["success"] = round(100 * t["tackles"] / t["attempts"]) if t["attempts"] else None
+    board.sort(key=lambda t: (-t["tackles"], -(t["success"] or 0), -(t["tackles"] / t["games"])))
+    return board[:limit]
+
+
+def golden_ball(guild_id: int, season: int = None, limit: int = 10, kind: str = "ntf"):
+    """Most Man of the Match awards this season, in NTF games (default) or
+    division games. Ties: average EA rating, then fewer games."""
+    totals = {}
+    for r in _lines(guild_id, season, kind):
+        t = totals.setdefault(r["discord_id"], {"discord_id": r["discord_id"], "motm": 0, "ratings": [], "games": 0})
+        t["motm"] += r["mom"]; t["games"] += 1
+        if r["rating"] is not None:
+            t["ratings"].append(r["rating"])
+    board = [t for t in totals.values() if t["motm"] > 0]
+    for t in board:
+        t["avg_rating"] = round(sum(t["ratings"]) / len(t["ratings"]), 2) if t["ratings"] else None
+        del t["ratings"]
+    board.sort(key=lambda t: (-t["motm"], -(t["avg_rating"] or 0), t["games"]))
     return board[:limit]
 
 

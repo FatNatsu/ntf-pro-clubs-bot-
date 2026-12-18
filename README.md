@@ -363,6 +363,11 @@ for the member linked to that EA name who played that NTF game.
   then assists per game.
 - `/golden_glove [games]` — most clean sheets in goal (goalkeepers only), same
   choice. Ties: saves, then clean sheets per game.
+- `/golden_wall [games]` — most tackles won as a defender (defenders only), same
+  choice. Ties: tackle success, then tackles per game. Profiles show tackles and
+  success rate (from 18 Dec 2026; earlier games show none).
+- `/golden_ball [games]` — most Man of the Match awards (EA's own pick), same
+  choice. Ties: average rating, then fewer games.
 - **📊 ntf-tier-list** channel (made by `/ntf_setup`, top level and read-only like
   the leaderboard): one live tier list per season, updated every time stats are
   sent; last season's stays as its final.

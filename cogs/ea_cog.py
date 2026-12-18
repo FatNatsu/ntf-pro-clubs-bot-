@@ -11,6 +11,8 @@
 /golden_boot   most goals this season, in NTF games or division games
 /golden_playmaker most assists this season, in NTF games or division games
 /golden_glove  most clean sheets in goal this season, in NTF games or division games
+/golden_wall   most tackles won as a defender this season, in NTF games or division games
+/golden_ball   most Man of the Match awards this season, in NTF games or division games
 /tier_list     S-D tiers this season (5+ counted games), from Performance Score
 (live tier list: kept in the 📊 ntf-tier-list channel /ntf_setup makes, one message per season)
 /performance_mmr [admin] Performance Score MMR top-ups on (or practice mode)
@@ -376,6 +378,44 @@ class EACog(commands.Cog):
         embed.set_footer(text=("Stats from EA FC division games vs other clubs" if division else CREDIT)
                          + ". Goalkeepers only. Ties: saves, then clean sheets per game.")
         await interaction.response.send_message(embed=embed)
+
+    async def _award(self, interaction, board, title_icon, title, line, empty, footer, division):
+        season_no = db.current_season(interaction.guild_id)
+        if not board:
+            await interaction.response.send_message(empty, ephemeral=True)
+            return
+        medals = ["🥇", "🥈", "🥉"]
+        lines = [f"{medals[i] if i < 3 else f'**{i + 1}.**'} <@{r['discord_id']}> — {line(r)}" for i, r in enumerate(board)]
+        embed = discord.Embed(title=f"{title_icon} {'Division ' if division else ''}{title} — Season {season_no}",
+                              description="\n".join(lines), color=ui.accent("neutral"))
+        embed.set_footer(text=("Stats from EA FC division games vs other clubs" if division else CREDIT) + ". " + footer)
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="golden_wall", description="Most tackles won as a defender this season: NTF games, or division games")
+    @app_commands.describe(games="NTF games (default) or EA division games")
+    async def golden_wall(self, interaction: discord.Interaction, games: Literal["NTF games", "Division games"] = "NTF games"):
+        division = games == "Division games"
+        await self._award(
+            interaction, ea_stats.golden_wall(interaction.guild_id, kind="division" if division else "ntf"),
+            "🛡️", "Golden Wall",
+            lambda r: f"**{r['tackles']}** tackles won" + (f" ({r['success']}% success)" if r["success"] is not None else "")
+                      + f" · {r['games']} games at the back",
+            "No tackles by defenders counted yet this season. Stats arrive when an admin sends them after a game "
+            "night, and players need `/link_ea`.",
+            "Defenders only. Ties: tackle success, then tackles per game.", division)
+
+    @app_commands.command(name="golden_ball", description="Most Man of the Match awards this season: NTF games, or division games")
+    @app_commands.describe(games="NTF games (default) or EA division games")
+    async def golden_ball(self, interaction: discord.Interaction, games: Literal["NTF games", "Division games"] = "NTF games"):
+        division = games == "Division games"
+        await self._award(
+            interaction, ea_stats.golden_ball(interaction.guild_id, kind="division" if division else "ntf"),
+            "🌟", "Golden Ball",
+            lambda r: f"**{r['motm']}** Man of the Match · "
+                      + (f"⭐ {r['avg_rating']:.1f} avg · " if r["avg_rating"] is not None else "") + f"{r['games']} games",
+            "No Man of the Match awards counted yet this season. Stats arrive when an admin sends them after a game "
+            "night, and players need `/link_ea`.",
+            "Man of the Match is EA's own pick each game. Ties: average rating, then fewer games.", division)
 
     @app_commands.command(name="tier_list", description="S to D tiers this season from Performance Score (5+ NTF games)")
     async def tier_list(self, interaction: discord.Interaction):

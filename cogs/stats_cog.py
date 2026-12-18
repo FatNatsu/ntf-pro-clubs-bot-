@@ -38,6 +38,9 @@ def _ea_line(guild_id: int, discord_id: int, season_no: int = None):
             extras.append(f"🏅 {s['motm']} MOTM")
         if s["clean_sheets"]:
             extras.append(f"🧤 {s['clean_sheets']} clean sheets")
+        if s.get("tackles"):
+            rate = f" ({round(100 * s['tackles'] / s['tackle_attempts'])}%)" if s.get("tackle_attempts") else ""
+            extras.append(f"🛡️ {s['tackles']} tackles{rate}")
         rating = f"⭐ {s['avg_rating']:.1f} avg rating · " if s["avg_rating"] is not None else ""
         perf = (f"\n📈 Performance: {s['avg_ps']:+.2f} avg ({s['ps_games']} games)"
                 if s.get("avg_ps") is not None else "")
