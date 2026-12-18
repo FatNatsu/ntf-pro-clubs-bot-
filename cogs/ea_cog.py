@@ -10,6 +10,7 @@
 /ea_links      [admin] who's linked to what, with a warning on suspect links
 /golden_boot   most goals this season, in NTF games or division games
 /tier_list     S-D tiers this season (5+ counted games), from Performance Score
+(live tier list: kept in the 📊 ntf-tier-list channel /ntf_setup makes, one message per season)
 /performance_mmr [admin] Performance Score MMR top-ups on (or practice mode)
 """
 import leaderboard_utils
@@ -125,6 +126,8 @@ class EACog(commands.Cog):
             return ("⚠️ That isn't EA match data. Open your club's EA page (the **Send to NTF** button does it), "
                     "wait for the text to load, then send it again.")
         await self._post_performance(guild, summary["performance"])
+        if summary["matched"]:
+            await self.refresh_tier_channel(guild)
         return summary_text(summary)
 
     async def _post_performance(self, guild, sessions):
@@ -293,28 +296,65 @@ class EACog(commands.Cog):
                          + ". Ties: assists, then goals per game.")
         await interaction.response.send_message(embed=embed)
 
-    @app_commands.command(name="tier_list", description="S to D tiers this season from EA match ratings (5+ games)")
+    @app_commands.command(name="tier_list", description="S to D tiers this season from Performance Score (5+ NTF games)")
     async def tier_list(self, interaction: discord.Interaction):
-        tiers, short = ea_stats.tier_list(interaction.guild_id)
-        season_no = db.current_season(interaction.guild_id)
-        if not tiers:
+        embed = build_tier_embed(interaction.guild_id)
+        if embed is None:
             await interaction.response.send_message(
                 f"Nobody has {ea_stats.TIER_MIN_GAMES} counted games yet this season, so there's no tier list yet.",
                 ephemeral=True)
             return
-        embed = discord.Embed(title=f"🏅 Tier List — Season {season_no}", color=ui.accent("neutral"))
-        for letter, players in tiers.items():
-            if not players:
-                continue
-            embed.add_field(name=f"{letter} tier", inline=False, value="\n".join(
-                f"<@{p['discord_id']}> — 📈 {_ps(p['avg_ps'])} · ⭐ {p['avg_rating'] if p['avg_rating'] is not None else '–'} · "
-                f"{p['win_rate']}% wins · {p['games']} games" for p in players)[:1024])
-        if short:
-            embed.add_field(name=f"Not ranked yet (under {ea_stats.TIER_MIN_GAMES} games)", inline=False,
-                            value=", ".join(f"<@{d}> ({g})" for d, g in short[:20])[:1024])
-        embed.set_footer(text=CREDIT + ". 📈 = average Performance Score: your EA rating compared with what's normal "
-                                       "for your position, then with your teammates. 70% score, 30% wins.")
         await interaction.response.send_message(embed=embed)
+
+    async def refresh_tier_channel(self, guild) -> bool:
+        """Keeps one tier list message per season in the chosen channel: edits
+        it in place, or posts a new one for a new season (or if it was
+        deleted). Best-effort: returns False if it couldn't post."""
+        cfg = db.get_guild_config(guild.id) or {}
+        channel = guild.get_channel(cfg.get("tier_channel_id") or 0)
+        if channel is None:
+            return False
+        season_no = db.current_season(guild.id)
+        embed = build_tier_embed(guild.id) or discord.Embed(
+            title=f"🏅 NTF Tier List — Season {season_no}", color=ui.accent("neutral"),
+            description=(f"No tier list yet. Players appear once they have {ea_stats.TIER_MIN_GAMES} NTF games counted "
+                         "with EA stats. Link your EA name with `/link_ea` so yours count."))
+        message = None
+        if cfg.get("tier_message_id") and cfg.get("tier_message_season") == season_no:
+            try:
+                message = await channel.fetch_message(cfg["tier_message_id"])
+                await message.edit(embed=embed)
+                return True
+            except discord.HTTPException:
+                message = None
+        try:
+            message = await channel.send(embed=embed)
+        except discord.HTTPException:
+            log.warning("couldn't post the tier list in guild %s", guild.id)
+            return False
+        db.upsert_guild_config(guild.id, tier_message_id=message.id, tier_message_season=season_no)
+        return True
+
+
+def build_tier_embed(guild_id: int):
+    """This season's tier list as an embed, or None if nobody is ranked yet."""
+    tiers, short = ea_stats.tier_list(guild_id)
+    if not tiers:
+        return None
+    season_no = db.current_season(guild_id)
+    embed = discord.Embed(title=f"🏅 NTF Tier List — Season {season_no}", color=ui.accent("neutral"))
+    for letter, players in tiers.items():
+        if not players:
+            continue
+        embed.add_field(name=f"{letter} tier", inline=False, value="\n".join(
+            f"<@{p['discord_id']}> — 📈 {_ps(p['avg_ps'])} · ⭐ {p['avg_rating'] if p['avg_rating'] is not None else '–'} · "
+            f"{p['win_rate']}% wins · {p['games']} games" for p in players)[:1024])
+    if short:
+        embed.add_field(name=f"Not ranked yet (under {ea_stats.TIER_MIN_GAMES} games)", inline=False,
+                        value=", ".join(f"<@{d}> ({g})" for d, g in short[:20])[:1024])
+    embed.set_footer(text=CREDIT + ". 📈 = average Performance Score: your EA rating compared with what's normal "
+                                   "for your position, then with your teammates. 70% score, 30% wins.")
+    return embed
 
 
 async def setup(bot):

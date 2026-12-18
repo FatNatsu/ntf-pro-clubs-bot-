@@ -356,6 +356,9 @@ for the member linked to that EA name who played that NTF game.
   (no NTF result to check) and count in the NTF season they were played in.
 - `/golden_boot [games]` — most goals this season in NTF games (default) or
   Division games. Ties: assists, then goals per game.
+- **📊 ntf-tier-list** channel (made by `/ntf_setup`, top level and read-only like
+  the leaderboard): one live tier list per season, updated every time stats are
+  sent; last season's stays as its final.
 - `/tier_list` — 5+ counted NTF games. 70% average PS (pulled towards 0 for few
   games, as if 5 extra games at 0), 30% win rate. Top 10% S, next 20% A, middle
   40% B, next 20% C, bottom 10% D.

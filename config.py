@@ -172,6 +172,7 @@ LEADERBOARD_CHANNEL_NAME = "🏆 leaderboard"       # permanent, created once vi
 HISTORY_CHANNEL_NAME = "📜 session-history"        # permanent, created once via /ntf_setup
 ADMIN_LOG_CHANNEL_NAME = "🔒 admin-log"            # permanent, created once via /ntf_setup - admin-only by default
 SEASON_ARCHIVE_CHANNEL_NAME = "🏅 season-archive"  # permanent, created once via /ntf_setup - top 5 snapshot whenever a season resets
+TIER_LIST_CHANNEL_NAME = "📊 ntf-tier-list"           # permanent, created via /ntf_setup - the live tier list (one message per season)
 QUEUE_CHANNEL_NAME = "🎮 ntf-queue"                # permanent, created once via /ntf_setup
 
 # Which platforms (as picked when readying up) the bot drags between voice

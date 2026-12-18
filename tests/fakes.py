@@ -216,7 +216,7 @@ def install():
                      PermissionOverwrite=PermissionOverwrite, SelectOption=SelectOption, File=File,
                      ButtonStyle=_Enum(), TextStyle=_Enum(), Interaction=Interaction, Member=Member,
                      Guild=Guild, VoiceState=object, VoiceChannel=Channel, CategoryChannel=Channel,
-                     TextChannel=Channel).items():
+                     TextChannel=Channel, Message=Message, Attachment=object).items():
         setattr(d, n, v)
     ui = types.ModuleType("discord.ui")
     ui.View, ui.Button, ui.Select, ui.Modal, ui.TextInput, ui.button, ui.select = View, Button, Select, Modal, TextInput, _deco, _deco

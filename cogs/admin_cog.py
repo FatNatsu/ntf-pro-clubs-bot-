@@ -81,6 +81,8 @@ class AdminCog(commands.Cog):
     @app_commands.command(name="ntf_setup", description="[Admin] Create this server's permanent NTF channels and post the queue panel")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def ntf_setup(self, interaction: discord.Interaction):
+        # creating several channels can take longer than Discord's 3 seconds
+        await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
         cfg = db.get_guild_config(guild.id) or {}
 
@@ -105,8 +107,13 @@ class AdminCog(commands.Cog):
         if season_archive_channel is None:
             season_archive_channel = await voice_utils.create_season_archive_channel(guild)
 
+        tier_channel = guild.get_channel(cfg.get("tier_channel_id")) if cfg.get("tier_channel_id") else None
+        if tier_channel is None:
+            tier_channel = await voice_utils.create_tier_list_channel(guild)
+
         db.upsert_guild_config(
             guild.id,
+            tier_channel_id=tier_channel.id,
             queue_channel_id=queue_channel.id,
             leaderboard_channel_id=leaderboard_channel.id,
             history_channel_id=history_channel.id,
@@ -121,10 +128,13 @@ class AdminCog(commands.Cog):
 
         season.ensure_started(guild.id)  # so the countdown shows straight away, not on the next clock tick
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, guild)
+        ea_cog = self.bot.get_cog("EACog")
+        if ea_cog:
+            await ea_cog.refresh_tier_channel(guild)
 
-        await interaction.response.send_message(
+        await interaction.followup.send(
             f"✅ NTF is set up for this server — {queue_channel.mention}, "
-            f"{leaderboard_channel.mention}, {history_channel.mention}, {admin_log_channel.mention}, and "
+            f"{leaderboard_channel.mention}, {tier_channel.mention}, {history_channel.mention}, {admin_log_channel.mention}, and "
             f"{season_archive_channel.mention} are ready. "
             f"⚠️ **One manual step needed**: {admin_log_channel.mention} is hidden from everyone by default since "
             f"Discord has no automatic way to detect who has admin permissions — go into that channel's settings "
