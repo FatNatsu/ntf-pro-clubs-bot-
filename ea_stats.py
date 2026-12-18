@@ -35,8 +35,25 @@ TIER_MIN_GAMES = 5
 POSITIONS = ("goalkeeper", "defender", "midfielder", "forward")
 
 
+def club_ids(value) -> list:
+    """'338654, 103917 2528269' -> ['338654', '103917', '2528269'] (EA shows
+    one club per page, so each club is read separately)."""
+    if isinstance(value, (list, tuple)):
+        parts = value
+    else:
+        parts = str(value or "").replace(",", " ").split()
+    out = []
+    for part in parts:
+        part = str(part).strip()
+        if part and part not in out:
+            out.append(part)
+    return out
+
+
 def ea_url(club_id, platform=None) -> str:
-    return EA_URL.format(platform=platform or DEFAULT_PLATFORM, club_id=club_id)
+    """The friendlies page for one club (the first, if given several)."""
+    first = (club_ids(club_id) or [""])[0]
+    return EA_URL.format(platform=platform or DEFAULT_PLATFORM, club_id=first)
 
 
 def _int(v, default=0):
@@ -316,24 +333,42 @@ def tier_list(guild_id: int, season: int = None, min_games: int = TIER_MIN_GAMES
     return tiers, short
 
 
-def bookmarklet(webhook_url: str, club_id, platform, bot_id: int) -> str:
-    """The "Send to NTF" bookmark. Clicked anywhere else, it opens the club's
-    EA page; clicked on that page, it sends the page's match data to the hidden
-    inbox channel (as a file, mentioning the bot so it's always read)."""
-    url = ea_url(club_id, platform)
+def bookmarklet(webhook_url: str, clubs, platform, bot_id: int) -> str:
+    """The "Send to NTF" bookmark, for one or more clubs (EA shows one club per
+    page). Clicked anywhere but a club's EA friendlies page, it opens the first
+    club's. Clicked there, it reads that page and the other clubs' pages (the
+    browser opening them, as if each were opened by hand), joins the games and
+    sends them to the hidden inbox channel as one file, mentioning the bot so
+    it's always read. If EA won't let it read the other pages, it sends what it
+    has and opens the next club's page for another click instead."""
+    ids = club_ids(clubs)
+    urls = [ea_url(c, platform) for c in ids]
     js = (
         "(()=>{"
-        f"const U={json.dumps(url)},W={json.dumps(webhook_url)};"
-        "if(!location.href.startsWith('https://proclubs.ea.com/api/fc/clubs/matches')){location.href=U;return}"
-        "let t=(document.querySelector('pre')||document.body).innerText;let i=t.search(/[\\[{]/);"
-        "let d;try{d=JSON.parse(t.slice(i))}catch(e){alert('NTF: no stats on this page yet. Reload it, then click Send to NTF again.');return}"
-        "if(!Array.isArray(d)||!d.length){alert('NTF: EA has no recent friendlies for this club yet.');return}"
+        f"const C={json.dumps(ids)},U={json.dumps(urls)},W={json.dumps(webhook_url)},K='ntfSent';"
+        "const here=new URLSearchParams(location.search);"
+        "if(!location.href.startsWith('https://proclubs.ea.com/api/fc/clubs/matches')||here.get('matchType')!=='friendlyMatch'"
+        "||!C.includes(here.get('clubIds'))){location.href=U[0];return}"
+        "const read=t=>{let i=t.search(/[\\[{]/);try{let d=JSON.parse(t.slice(i));return Array.isArray(d)?d:null}catch(e){return null}};"
+        "const mine=read((document.querySelector('pre')||document.body).innerText);"
+        "if(!mine){alert('NTF: no stats on this page yet. Reload it, then click Send to NTF again.');return}"
+        "const send=(games,done,next)=>{const seen={},all=games.filter(g=>g&&!seen[g.matchId]&&(seen[g.matchId]=1));"
+        "if(!all.length){done();return}"
         "const f=new FormData();"
-        f"f.append('payload_json',JSON.stringify({{content:'<@{bot_id}> EA stats: '+d.length+' games',allowed_mentions:{{users:['{bot_id}']}}}}));"
-        "f.append('files[0]',new Blob([JSON.stringify(d)],{type:'application/json'}),'ea_matches.json');"
-        "fetch(W,{method:'POST',body:f,mode:'no-cors'})"
-        ".then(()=>alert('NTF: sent '+d.length+(d.length===1?' game':' games')+'. NTF will confirm in Discord.'))"
-        ".catch(()=>alert('NTF: could not send. Press Ctrl+S to save this page, then use /ea_import in Discord.'))"
+        f"f.append('payload_json',JSON.stringify({{content:'<@{bot_id}> EA stats: '+all.length+' games',allowed_mentions:{{users:['{bot_id}']}}}}));"
+        "f.append('files[0]',new Blob([JSON.stringify(all)],{type:'application/json'}),'ea_matches.json');"
+        "fetch(W,{method:'POST',body:f,mode:'no-cors'}).then(done)"
+        ".catch(()=>alert('NTF: could not send. Press Ctrl+S to save this page, then use /ea_import in Discord.'))};"
+        "const cur=here.get('clubIds'),others=U.filter((u,i)=>C[i]!==cur);"
+        "Promise.all(others.map(u=>fetch(u,{credentials:'include'}).then(r=>r.ok?r.text():Promise.reject()).then(t=>read(t)||Promise.reject())))"
+        ".then(lists=>send([].concat(mine,...lists),()=>{try{sessionStorage.removeItem(K)}catch(e){}"
+        "alert('NTF: sent all '+C.length+' clubs. NTF will confirm in Discord.')}))"
+        ".catch(()=>{let done=[];try{done=JSON.parse(sessionStorage.getItem(K)||'[]')}catch(e){}"
+        "if(!done.includes(cur))done.push(cur);const left=C.filter(c=>!done.includes(c));"
+        "send(mine,()=>{if(left.length){try{sessionStorage.setItem(K,JSON.stringify(done))}catch(e){}"
+        "alert('NTF: sent this club ('+done.length+' of '+C.length+'). Click Send to NTF again on the next page.');"
+        "location.href=U[C.indexOf(left[0])]}else{try{sessionStorage.removeItem(K)}catch(e){}"
+        "alert('NTF: sent all '+C.length+' clubs. NTF will confirm in Discord.')}})})"
         "})()"
     )
     return "javascript:" + js

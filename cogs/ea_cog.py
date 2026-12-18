@@ -49,16 +49,18 @@ class EACog(commands.Cog):
 
     # ------------------------------------------------------------------ setup
     @app_commands.command(name="ea_setup", description="[Admin] Set up EA friendly stats and get your 'Send to NTF' bookmark")
-    @app_commands.describe(club_id="Your club's EA id (No Troll Fifa is 338654)",
+    @app_commands.describe(club_id="Your clubs' EA ids, separated by commas (e.g. 338654, 103917, 2528269)",
                            platform="Leave empty for PS5 / Xbox Series / PC")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def ea_setup(self, interaction: discord.Interaction, club_id: str, platform: str = None):
         await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
-        club_id = club_id.strip()
-        if not club_id.isdigit():
-            await interaction.followup.send("The club id is a number, like 338654.", ephemeral=True)
+        clubs = ea_stats.club_ids(club_id)
+        if not clubs or not all(c.isdigit() for c in clubs) or len(clubs) > 6:
+            await interaction.followup.send(
+                "Club ids are numbers, separated by commas, like `338654, 103917, 2528269` (up to 6).", ephemeral=True)
             return
+        club_id = ",".join(clubs)
         cfg = db.get_guild_config(guild.id) or {}
         channel = guild.get_channel(cfg.get("ea_inbox_channel_id") or 0)
         try:
@@ -84,15 +86,18 @@ class EACog(commands.Cog):
             return
         db.upsert_guild_config(guild.id, ea_club_id=club_id, ea_platform=platform or ea_stats.DEFAULT_PLATFORM,
                                ea_inbox_channel_id=channel.id, ea_webhook_id=webhook.id)
-        code = ea_stats.bookmarklet(webhook.url, club_id, platform, self.bot.user.id)
+        code = ea_stats.bookmarklet(webhook.url, clubs, platform, self.bot.user.id)
         steps = (
-            f"✅ EA stats are set up for club **{club_id}**. Sent stats go to {channel.mention} (hidden from players).\n\n"
+            f"✅ EA stats are set up for {len(clubs)} club(s): **{', '.join(clubs)}**. Sent stats go to {channel.mention} "
+            "(hidden from players).\n\n"
             "**Make your Send to NTF button (once, on your PC, in Chrome):**\n"
             "1. Open the attached file and copy everything in it.\n"
             "2. Right-click your bookmarks bar → **Add page**.\n"
             "3. Name: **Send to NTF**. URL: paste. Save.\n\n"
             "**After each game night:** click **Send to NTF** (it opens your club's EA page), then click it again "
-            "on that page. NTF confirms in the inbox channel.\n\n"
+            "on that page. It reads every club's page and NTF confirms in the inbox channel. (If EA won't let it read "
+            "them all at once, it opens each club's page in turn: click it once more on each.)\n\n"
+            "Changing clubs later: run `/ea_setup` again and replace the bookmark with the new file.\n\n"
             "⚠️ The file is your private link to the inbox. Don't share it. Running `/ea_setup` again keeps the same link."
         )
         if not self.bot.intents.message_content:

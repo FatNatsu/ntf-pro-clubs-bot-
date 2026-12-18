@@ -328,8 +328,10 @@ night, and NTF matches each EA game to the NTF result it belongs to (same two
 clubs, same score, reported soon after). Only matched games count, and only
 for the member linked to that EA name who played that NTF game.
 
-- `/ea_setup club_id:<id>` (admin, once) — makes the hidden `#ea-stats-inbox`
-  channel and gives you the **Send to NTF** bookmark. Turn on **Message Content
+- `/ea_setup club_id:<ids>` (admin, once) — your clubs' EA ids separated by commas
+  (e.g. `338654, 103917, 2528269`). Makes the hidden `#ea-stats-inbox`
+  channel and gives you the **Send to NTF** bookmark, which reads every club's page
+  (EA shows one club per page) and only ever sends friendlies. Turn on **Message Content
   Intent** in the Developer Portal too (the bot starts without it if it's off).
 - After a game night: click **Send to NTF** (it opens the club's EA page), then
   click it again on that page. NTF confirms in the inbox. The admin log reminds

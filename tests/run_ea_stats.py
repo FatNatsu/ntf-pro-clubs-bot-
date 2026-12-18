@@ -155,4 +155,12 @@ code = ea_stats.bookmarklet("https://discord.com/api/webhooks/1/abc", "338654", 
 assert code.startswith("javascript:") and "\n" not in code
 assert "https://discord.com/api/webhooks/1/abc" in code and "clubIds=338654" in code and "common-gen5" in code
 assert "<@4242>" in code
+# several clubs (EA shows one per page): every club's page is in the bookmark, friendlies only
+assert ea_stats.club_ids("338654, 103917 2528269,338654") == ["338654", "103917", "2528269"]
+code3 = ea_stats.bookmarklet("https://discord.com/api/webhooks/1/abc", "338654,103917,2528269", None, 4242)
+assert all(f"clubIds={c}" in code3 for c in ("338654", "103917", "2528269")) and "leagueMatch" not in code3
+assert ea_stats.ea_url("338654,103917").endswith("clubIds=338654")
+# the same game on two clubs' pages only counts once
+dup = game("E9", int(time.time()) - 10, {"338654": (NTF, 9), "103917": (TFP, 9)}, {})
+assert ea_stats.import_games(G, json.dumps([dup, dup]))["new"] == 1
 print("EA STATS OK")
