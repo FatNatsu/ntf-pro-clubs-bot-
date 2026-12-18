@@ -34,7 +34,8 @@ CREDIT = "Stats from EA FC friendlies, matched to NTF results"
 
 def summary_text(s: dict) -> str:
     lines = [
-        f"📊 **EA stats received** — {s['received']} friendlies on the page, {s['new']} new.",
+        f"📊 **EA stats received** — {s['received']} games, {s['new']} new"
+        + (f" ({s['new'] - s.get('division_new', 0)} friendlies, {s['division_new']} division)." if s.get("division_new") else "."),
         f"✅ {s['matched']} matched to NTF results" + (f" · ⏳ {s['waiting']} not matched yet" if s["waiting"] else "")
         + (f" · 🏟️ {s['division_new']} new division games" if s.get("division_new") else ""),
     ]
