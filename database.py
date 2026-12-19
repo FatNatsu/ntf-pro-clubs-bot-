@@ -301,7 +301,9 @@ def init_db():
                 conn.execute(f"ALTER TABLE player_mode_stats ADD COLUMN {column}")
             except sqlite3.OperationalError:
                 pass  # column already exists
-        for column in ("season_number INTEGER", "season_warned INTEGER", "crown_rivals_id INTEGER", "crown_league_id INTEGER",
+        # season_days: how long the running season lasts, saved when it starts
+        # (60 from Season 2 on; Season 1 started before this and keeps 30)
+        for column in ("season_days INTEGER", "season_number INTEGER", "season_warned INTEGER", "crown_rivals_id INTEGER", "crown_league_id INTEGER",
                        "crown_rivals_2_id INTEGER", "crown_league_2_id INTEGER",
                        "crown_rivals_3_id INTEGER", "crown_league_3_id INTEGER"):
             try:
@@ -1599,7 +1601,8 @@ def set_season_boundary(guild_id: int):
     which stays intact for lifetime record-keeping) - this boundary is what
     makes the DISPLAY feel consistent with that reset too."""
     import datetime
-    upsert_guild_config(guild_id, season_started_at=datetime.datetime.utcnow().isoformat(" "))
+    upsert_guild_config(guild_id, season_started_at=datetime.datetime.utcnow().isoformat(" "),
+                        season_days=config.SEASON_LENGTH_DAYS)
 
 
 def current_season(guild_id: int) -> int:

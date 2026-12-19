@@ -225,5 +225,8 @@ HOT_STREAK_MIN = 3
 # Seasons run on a clock: this many days after a season starts, the bot
 # resets it by itself (see season.py / cogs/season_cog.py). A warning is
 # posted in the season archive this many hours before the end.
-SEASON_LENGTH_DAYS = 60   # 2 months (Founder, 18 Dec 2026; was 30). The running season's end moves with it
+SEASON_LENGTH_DAYS = 60   # 2 months, for every season that starts from now on (Founder, 18-19 Dec 2026)
+# A season that started before season lengths were saved (Season 1) keeps
+# the length it started with, so it still ends on its original date.
+LEGACY_SEASON_LENGTH_DAYS = 30
 SEASON_WARNING_HOURS = 24

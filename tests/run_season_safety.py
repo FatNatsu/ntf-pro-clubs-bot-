@@ -62,7 +62,7 @@ async def main():
     # ---- the 24-hour warning is only marked as sent once it really posted
     import datetime
     start = datetime.datetime.utcnow() - datetime.timedelta(days=config.SEASON_LENGTH_DAYS) + datetime.timedelta(hours=2)
-    db.upsert_guild_config(g.id, season_started_at=start.isoformat(" "), season_warned=0)
+    db.upsert_guild_config(g.id, season_started_at=start.isoformat(" "), season_warned=0, season_days=config.SEASON_LENGTH_DAYS)
     cog = season_cog.SeasonCog.__new__(season_cog.SeasonCog); cog.bot = bot
     redraws = []
     real_refresh = season_cog.leaderboard_utils.refresh_leaderboard_channel

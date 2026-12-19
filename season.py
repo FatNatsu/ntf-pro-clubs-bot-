@@ -59,7 +59,8 @@ def info(guild_id: int):
     start = _parse(cfg.get("season_started_at"))
     if not start:
         return None
-    end = start + datetime.timedelta(days=config.SEASON_LENGTH_DAYS)
+    days = cfg.get("season_days") or config.LEGACY_SEASON_LENGTH_DAYS   # saved when the season started
+    end = start + datetime.timedelta(days=days)
     return {
         "number": cfg.get("season_number") or 1,
         "start": start,
@@ -69,7 +70,7 @@ def info(guild_id: int):
 
 
 def countdown_line(guild_id: int):
-    """"Season 1 · ends 25 January 2027 (in 38 days)" using Discord's own
+    """"Season 2 · ends 24 February 2027 (in 60 days)" using Discord's own
     date stamps, which every member sees in their own time zone and which
     count down by themselves without the message being edited."""
     season = info(guild_id)

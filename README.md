@@ -302,7 +302,7 @@ process without interfering with each other.
 
 ## Seasons, the countdown, the Golden Crown and medals
 
-- A season lasts `SEASON_LENGTH_DAYS` (60 days, about 2 months; 30 before 18 Dec 2026) from its start. The clock
+- A season lasts `SEASON_LENGTH_DAYS` (60 days, about 2 months) from its start, saved when it starts. Season 1 started before that and keeps its 30 days (ends 26 Dec 2026). The clock
   starts by itself the first time the bot sees a server that has run
   `/ntf_setup`.
 - Both leaderboards show the season number and when it ends. The date counts
