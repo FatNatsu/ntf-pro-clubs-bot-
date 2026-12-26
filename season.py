@@ -11,6 +11,7 @@ import alerts
 import backup
 import config
 import database as db
+import ea_stats
 import leaderboard_utils
 import mmr
 import ui
@@ -119,6 +120,32 @@ def crown_line(place: int, mode: str, season_no=None) -> str:
     return f"{emoji} {name} — {PLACE_WORDS[place]} on the {mode.title()} leaderboard {when}"
 
 
+def golden_fields(guild_id: int, number: int):
+    """Use the same eligibility and tie-breakers as the live boards."""
+    awards = (
+        ("👟 Golden Boot", ea_stats.golden_boot, "goals", "goals"),
+        ("🅰️ Golden Playmaker", ea_stats.playmaker, "assists", "assists"),
+        ("🧤 Golden Glove", ea_stats.golden_glove, "clean_sheets", "clean sheets"),
+        ("🛡️ Golden Wall", ea_stats.golden_wall, "tackles", "tackles won"),
+        ("🌟 Golden Ball", ea_stats.golden_ball, "motm", "MOTM"),
+    )
+    fields = []
+    has_winners = False
+    for kind, label in (("ntf", "NTF"), ("division", "Division")):
+        lines = []
+        for name, rank, stat, unit in awards:
+            board = rank(guild_id, season=number, limit=1, kind=kind)
+            if board:
+                has_winners = True
+                winner = board[0]
+                result = f"<@{winner['discord_id']}> · {winner[stat]} {unit}"
+            else:
+                result = "No qualifier"
+            lines.append(f"**{name}** — {result}")
+        fields.append((f"Golden Awards · {label}", "\n".join(lines)))
+    return fields, has_winners
+
+
 async def run_reset(bot, guild: discord.Guild, expected_number: int = None):
     """Ends the season: archives both ladders' top 5 and the Golden Crown
     winners, resets everyone's MMR and records, removes past sessions, clears
@@ -176,11 +203,21 @@ async def _run_reset_locked(bot, guild: discord.Guild, expected_number):
             ] or ["*no players tracked yet*"]
             embed.add_field(name=f"{emoji} {mode.title()} Top 5", value="\n".join(lines), inline=False)
         try:
+            fields, _ = await asyncio.to_thread(golden_fields, guild_id, number)
+            for name, value in fields:
+                embed.add_field(name=name, value=value, inline=False)
+        except Exception:
+            log.exception("Golden Awards failed for season %s in guild %s", number, guild_id)
+            await alerts.notify_admins(guild, f"Golden Awards unavailable. After reset, try /golden_awards season:{number}.")
+        try:
             await archive_channel.send(**ui.send_kwargs("season_archive", embed))
         except discord.HTTPException:
             # the backup and the saved season records still hold the final standings
             log.exception("season %s archive post failed in guild %s", number, guild_id)
             await alerts.notify_admins(guild, f"⚠️ Season {number} ended but its archive post failed. Its final records are saved (Season menu on profiles).")
+
+    else:
+        await alerts.notify_admins(guild, f"Season {number} archive channel missing. Check /ntf_setup and use /golden_awards after reset.")
 
     # this season's final records and crowns are kept for the profile Season menu
     db.archive_season(guild_id, number, {mode: (crowns[mode]["discord_id"] if crowns[mode] else None) for mode, _e in MODES},

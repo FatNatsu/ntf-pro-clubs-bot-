@@ -1,4 +1,6 @@
+import asyncio
 import logging
+from discord import app_commands
 
 import discord
 from discord.ext import commands, tasks
@@ -7,6 +9,7 @@ import config
 import database as db
 import leaderboard_utils
 import season
+from season import golden_fields as build_golden_fields
 
 log = logging.getLogger("ntf")
 
@@ -22,6 +25,45 @@ class SeasonCog(commands.Cog):
 
     def cog_unload(self):
         self.tick.cancel()
+
+    @app_commands.command(name="golden_awards", description="Preview a completed season's Golden Awards or post them to the season archive")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(season="Completed season number", publish="Post to the archive instead of a private preview")
+    async def golden_awards(self, interaction: discord.Interaction, season: int, publish: bool = False):
+        await interaction.response.defer(ephemeral=True)
+        guild = interaction.guild
+        reply = interaction.followup.send
+        if not 1 <= season < db.current_season(guild.id):
+            await reply("Choose a season that has already ended.", ephemeral=True)
+            return
+        try:
+            fields, has_winners = await asyncio.to_thread(build_golden_fields, guild.id, season)
+        except Exception:
+            log.exception("Golden Awards recovery failed in guild %s", guild.id)
+            await reply("Could not load saved EA stats. Check the bot logs.", ephemeral=True)
+            return
+        embed = discord.Embed(title=f"🏅 Season {season} — Golden Awards")
+        for name, value in fields:
+            embed.add_field(name=name, value=value, inline=False)
+        if not publish:
+            await reply("Private preview using saved EA stats and current player links. Check the archive before posting.", embed=embed, ephemeral=True)
+            return
+        if not has_winners:
+            await reply("No qualifying winners. Check EA imports and player links.", ephemeral=True)
+            return
+        cfg = db.get_guild_config(guild.id) or {}
+        channel = guild.get_channel(cfg.get("season_archive_channel_id") or 0)
+        if not channel:
+            await reply("Season archive channel missing. Check /ntf_setup.", ephemeral=True)
+            return
+        try:
+            post = await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            await reply("Could not post. Check the archive channel permissions and bot logs.", ephemeral=True)
+            log.exception("Golden Awards post failed in guild %s", guild.id)
+            return
+        await reply(f"Posted to the archive: {post.jump_url}", ephemeral=True)
 
     @tasks.loop(minutes=10)
     async def tick(self):
