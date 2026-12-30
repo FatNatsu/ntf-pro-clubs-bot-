@@ -2230,3 +2230,49 @@ def correct_keeper_credit(guild_id, match_id, member_id, admin_id, add):
                      "(guild_id, ea_match_id, persona_id, match_id, member_id, admin_id, old_credit, new_credit) "
                      "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                      (*key, match_id, member_id, admin_id, row["clean_sheet"], credit))
+
+
+def match_history(guild_id, member_id=None, *, add=None, search="", limit=10):
+    """Reported games, optionally restricted to a linked keeper's unique appearances."""
+    with get_conn() as conn:
+        if member_id is None:
+            return [dict(r) for r in conn.execute("""
+                SELECT m.id AS mid, m.reported_at, a.club_name AS club_a,
+                       b.club_name AS club_b, m.score_a, m.score_b
+                FROM matches m JOIN sessions s ON s.id=m.session_id
+                JOIN teams a ON a.id=m.team_a_id AND a.session_id=s.id
+                JOIN teams b ON b.id=m.team_b_id AND b.session_id=s.id
+                WHERE s.guild_id=? AND m.status='reported'
+                ORDER BY m.reported_at DESC, m.id DESC LIMIT ?
+            """, (guild_id, limit))]
+        rows = conn.execute("""
+            SELECT m.id AS mid, m.reported_at, e.club_a, e.club_b, e.score_a, e.score_b,
+                   p.clean_sheet, p.persona_id, p.ea_name, l.ea_name AS linked_name,
+                   l.persona_id AS linked_id
+            FROM ea_links l JOIN ea_matches e ON e.guild_id=l.guild_id
+            JOIN matches m ON m.id=e.ntf_match_id
+            JOIN sessions s ON s.id=m.session_id AND s.guild_id=e.guild_id
+            JOIN ea_player_stats p ON p.guild_id=e.guild_id AND p.ea_match_id=e.ea_match_id
+            WHERE l.guild_id=? AND l.discord_id=? AND m.status='reported'
+              AND lower(trim(p.pos)) IN ('goalkeeper','gk')
+              AND (coalesce(l.persona_id,'')='' OR p.persona_id=l.persona_id)
+              AND m.id IN (SELECT match_id FROM match_participants WHERE guild_id=? AND player_id=?)
+            ORDER BY m.reported_at DESC, m.id DESC
+        """, (guild_id, member_id, guild_id, member_id))
+        games = {}
+        for r in rows:
+            if not r["linked_id"] and r["ea_name"].strip().casefold() != r["linked_name"].strip().casefold():
+                continue
+            games[r["mid"]] = None if r["mid"] in games else dict(r)
+        query = search.strip().casefold().replace("–", "-")
+        return [r for r in games.values() if r and
+                (add is None or bool(r["clean_sheet"]) != add) and
+                query in match_label(r).casefold().replace("–", "-")][:limit]
+
+
+def match_label(r):
+    def club(name):
+        return " ".join((name or "?").split())[:28]
+    date = (r["reported_at"] or "Date unknown")[:16]
+    score = "vs" if None in (r["score_a"], r["score_b"]) else f"{r['score_a']}–{r['score_b']}"
+    return f"#{r['mid']} · {date} · {club(r['club_a'])} {score} {club(r['club_b'])}"[:100]
