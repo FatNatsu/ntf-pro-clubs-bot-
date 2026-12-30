@@ -120,17 +120,28 @@ def parse(text, default_kind="friendly"):
             for persona_id, p in (by_persona or {}).items():
                 if not isinstance(p, dict):
                     continue
+                pos = str(p.get("pos") or "").strip().lower()
+                clean = _int(p.get("cleansheetsany")) > 0
+                if pos in ("goalkeeper", "gk"):
+                    pos = "goalkeeper"
+                    opponents = [c for cid, c in raw["clubs"].items()
+                                 if str(cid) != str(club_id) and isinstance(c, dict)]
+                    if len(opponents) == 1:
+                        other = opponents[0]
+                        score = _int(other.get("score", other.get("goals")), -1)
+                        clean = score == 0 or (score < 0 and
+                                (clean or _int(p.get("cleansheetsgk")) > 0))
                 players.append({
                     "persona_id": str(persona_id),
                     "name": str(p.get("playername") or "").strip(),
                     "club_name": club_name,
-                    "pos": str(p.get("pos") or "").lower(),
+                    "pos": pos,
                     "rating": _float(p.get("rating")),
                     "goals": _int(p.get("goals")),
                     "assists": _int(p.get("assists")),
                     "mom": _int(p.get("mom")),
                     "saves": _int(p.get("saves")),
-                    "clean_sheet": 1 if _int(p.get("cleansheetsany")) > 0 else 0,
+                    "clean_sheet": int(clean),
                     "seconds": _int(p.get("secondsPlayed")),
                     "tackles": _int(p.get("tacklesmade")),
                     "tackle_attempts": _int(p.get("tackleattempts")),
