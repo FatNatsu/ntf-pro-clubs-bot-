@@ -20,6 +20,18 @@ with tempfile.TemporaryDirectory() as tmp:
         c.execute("INSERT INTO ea_matches(guild_id,ea_match_id,played_at,club_a,club_b,score_a,score_b,ntf_match_id) VALUES(1,'99',1,'A','B',2,0,7)")
         c.execute("INSERT INTO ea_player_stats(guild_id,ea_match_id,persona_id,ea_name,club_name,pos,saves) VALUES(1,'99','44','Keeper','A','goalkeeper',5)")
 
+        c.execute("INSERT INTO teams(id,session_id,club_name) VALUES(1,1,'A'),(2,1,'B')")
+        c.execute("UPDATE matches SET reported_at='2026-12-29 22:30:00', score_a=2, score_b=0")
+    assert db.match_history(1)[0]["mid"] == 7
+    assert not db.match_history(2)
+    assert not db.match_history(1, 5)
+    assert not db.match_history(2, 4)
+    for query in ("#7", "2026-12-29", "2-0", "a"):
+        choices = db.match_history(1, 4, add=True, search=query)
+        assert db.match_label(choices[0]) == "#7 · 2026-12-29 22:30 · A 2–0 B"
+    assert not db.match_history(1, 4, add=False)
+    assert not db.match_history(1, 4, search="missing")
+
     def reject(guild, match, member, add):
         try:
             db.correct_keeper_credit(guild, match, member, 8, add)
@@ -31,6 +43,8 @@ with tempfile.TemporaryDirectory() as tmp:
     reject(1, 8, 4, True)
     reject(1, 7, 5, True)
     db.correct_keeper_credit(1, 7, 4, 8, True)
+    assert not db.match_history(1, 4, add=True)
+    assert db.match_history(1, 4, add=False)[0]["mid"] == 7
     reject(1, 7, 4, True)
     assert ea.golden_glove(1, 3)[0]["clean_sheets"] == 1
     assert ea.player_summary(1, 4, 3)["clean_sheets"] == 1
