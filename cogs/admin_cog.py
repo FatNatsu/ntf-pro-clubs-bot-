@@ -356,6 +356,10 @@ class AdminCog(commands.Cog):
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, interaction.guild)
 
     async def _keeper_credit(self, interaction, member, match_id, add):
+        number = match_id.strip().removeprefix("#")
+        if not number.isascii() or not number.isdigit() or len(number) > 18 or int(number) < 1:
+            return await interaction.response.send_message("Choose a match or enter its NTF number.", ephemeral=True)
+        match_id = int(number)
         try:
             db.correct_keeper_credit(interaction.guild_id, match_id, member.id, interaction.user.id, add)
         except ValueError as exc:
@@ -367,16 +371,53 @@ class AdminCog(commands.Cog):
     @app_commands.command(name="add_clean_sheet", description="[Admin] Add a goalkeeper clean sheet for one reported NTF match")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
-    @app_commands.describe(match_id="NTF match number, not the EA match ID")
-    async def add_clean_sheet(self, interaction: discord.Interaction, member: discord.Member, match_id: app_commands.Range[int, 1, 2147483647]):
+    @app_commands.describe(match_id="Select member first, then search by club, date, score or NTF match number")
+    async def add_clean_sheet(self, interaction: discord.Interaction, member: discord.Member, match_id: str):
         await self._keeper_credit(interaction, member, match_id, True)
 
     @app_commands.command(name="deduct_clean_sheet", description="[Admin] Deduct a goalkeeper clean sheet for one reported NTF match")
     @app_commands.guild_only()
     @app_commands.checks.has_permissions(manage_guild=True)
-    @app_commands.describe(match_id="NTF match number, not the EA match ID")
-    async def deduct_clean_sheet(self, interaction: discord.Interaction, member: discord.Member, match_id: app_commands.Range[int, 1, 2147483647]):
+    @app_commands.describe(match_id="Select member first, then search by club, date, score or NTF match number")
+    async def deduct_clean_sheet(self, interaction: discord.Interaction, member: discord.Member, match_id: str):
         await self._keeper_credit(interaction, member, match_id, False)
+
+    async def _keeper_choices(self, interaction, current, add):
+        if not interaction.guild_id or not interaction.permissions.manage_guild:
+            return []
+        member = getattr(interaction.namespace, "member", None)
+        if not getattr(member, "id", None):
+            return []
+        rows = await asyncio.to_thread(db.match_history, interaction.guild_id, member.id,
+                                       add=add, search=current, limit=25)
+        return [app_commands.Choice(name=db.match_label(r), value=str(r["mid"])) for r in rows]
+
+    @add_clean_sheet.autocomplete("match_id")
+    async def add_keeper_choices(self, interaction: discord.Interaction, current: str):
+        return await self._keeper_choices(interaction, current, True)
+
+    @deduct_clean_sheet.autocomplete("match_id")
+    async def deduct_keeper_choices(self, interaction: discord.Interaction, current: str):
+        return await self._keeper_choices(interaction, current, False)
+
+    @app_commands.command(name="match_history", description="Show recent NTF results or a player's imported goalkeeper appearances")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(member="Only show this player's linked goalkeeper appearances")
+    async def match_history(self, interaction: discord.Interaction, member: discord.Member = None):
+        rows = await asyncio.to_thread(db.match_history, interaction.guild_id, member.id if member else None)
+        header = f"Keeper appearances for {member.mention}" if member else "Recent NTF results"
+        lines = [f"**{header}** (UTC)"]
+        for row in rows:
+            label = discord.utils.escape_markdown(db.match_label(row))
+            if member:
+                label += " · Credited" if row["clean_sheet"] else " · No credit"
+            lines.append(label)
+        if not rows:
+            lines.append("No linked goalkeeper games found. Check the EA link and import." if member
+                         else "No reported matches found.")
+        await interaction.response.send_message("\n".join(lines), ephemeral=True,
+                                                allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name="add_wins", description="[Admin] Add wins to a player's record in one mode, adjusting their MMR to match")
     @app_commands.checks.has_permissions(manage_guild=True)
