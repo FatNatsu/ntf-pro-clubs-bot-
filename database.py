@@ -399,6 +399,22 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # column already exists
 
+        # Older imports relied on cleansheetsany. Repair all seasons only
+        # when the stored club identifies one side and the opponent scored zero.
+        conn.execute("""
+            UPDATE ea_player_stats AS p SET clean_sheet=1, pos='goalkeeper'
+            WHERE p.clean_sheet=0 AND lower(trim(p.pos)) IN ('goalkeeper', 'gk')
+              AND coalesce(p.conceded, 0)=0
+              AND EXISTS (
+                  SELECT 1 FROM ea_matches AS m
+                  WHERE m.guild_id=p.guild_id AND m.ea_match_id=p.ea_match_id
+                    AND trim(m.club_a)<>'' AND trim(m.club_b)<>''
+                    AND trim(m.club_a)<>trim(m.club_b)
+                    AND ((p.club_name=m.club_a AND m.score_b=0)
+                      OR (p.club_name=m.club_b AND m.score_a=0))
+              )
+        """)
+
         # One-time backfill: existing club_match_results rows predate the
         # mode column and have NULL there - fill them in from the session
         # each match actually belonged to, via the same join path used at
