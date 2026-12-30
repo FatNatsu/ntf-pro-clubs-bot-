@@ -355,6 +355,29 @@ class AdminCog(commands.Cog):
         await interaction.response.send_message(f"Set {member.mention}'s **{mode}** MMR to {mmr}.", ephemeral=True)
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, interaction.guild)
 
+    async def _keeper_credit(self, interaction, member, match_id, add):
+        try:
+            db.correct_keeper_credit(interaction.guild_id, match_id, member.id, interaction.user.id, add)
+        except ValueError as exc:
+            return await interaction.response.send_message(str(exc), ephemeral=True)
+        action = "Added" if add else "Deducted"
+        await interaction.response.send_message(
+            f"{action} one clean sheet for {member.mention} in NTF match #{match_id}.", ephemeral=True)
+
+    @app_commands.command(name="add_clean_sheet", description="[Admin] Add a goalkeeper clean sheet for one reported NTF match")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(match_id="NTF match number, not the EA match ID")
+    async def add_clean_sheet(self, interaction: discord.Interaction, member: discord.Member, match_id: app_commands.Range[int, 1, 2147483647]):
+        await self._keeper_credit(interaction, member, match_id, True)
+
+    @app_commands.command(name="deduct_clean_sheet", description="[Admin] Deduct a goalkeeper clean sheet for one reported NTF match")
+    @app_commands.guild_only()
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(match_id="NTF match number, not the EA match ID")
+    async def deduct_clean_sheet(self, interaction: discord.Interaction, member: discord.Member, match_id: app_commands.Range[int, 1, 2147483647]):
+        await self._keeper_credit(interaction, member, match_id, False)
+
     @app_commands.command(name="add_wins", description="[Admin] Add wins to a player's record in one mode, adjusting their MMR to match")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def add_wins(self, interaction: discord.Interaction, member: discord.Member, mode: Literal["rivals", "league"], amount: int):
