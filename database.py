@@ -1954,7 +1954,7 @@ def ea_learn_persona(guild_id: int, discord_id: int, persona_id: str, ea_name: s
 
 
 def ea_save_match(guild_id: int, m: dict) -> bool:
-    """Stores one EA game and its players. Returns False (changing nothing)
+    """Stores one EA game and its players. Returns False (only repairing missing keeper clean sheets)
     if this game was already received."""
     with get_conn() as conn:
         cur = conn.execute(
@@ -1964,6 +1964,17 @@ def ea_save_match(guild_id: int, m: dict) -> bool:
              m.get("kind", "friendly"), m.get("season_number")),
         )
         if cur.rowcount != 1:
+            for p in m["players"]:
+                if p["pos"] == "goalkeeper" and p["clean_sheet"]:
+                    conn.execute(
+                        "UPDATE ea_player_stats SET clean_sheet=1, pos='goalkeeper' "
+                        "WHERE guild_id=? AND ea_match_id=? AND persona_id=? "
+                        "AND pos IN ('goalkeeper','gk') AND clean_sheet=0 AND club_name=? "
+                        "AND EXISTS (SELECT 1 FROM ea_matches WHERE guild_id=? AND ea_match_id=? "
+                        "AND ((club_a=? AND score_b=0) OR (club_b=? AND score_a=0)))",
+                        (guild_id, m["match_id"], p["persona_id"], p["club_name"],
+                         guild_id, m["match_id"], p["club_name"], p["club_name"]),
+                    )
             return False
         for p in m["players"]:
             conn.execute(
