@@ -399,11 +399,21 @@ def init_db():
         except sqlite3.OperationalError:
             pass  # column already exists
 
+        if "keeper_override" not in {r[1] for r in conn.execute("PRAGMA table_info(ea_player_stats)")}:
+            conn.execute("ALTER TABLE ea_player_stats ADD COLUMN keeper_override INTEGER")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS keeper_corrections (
+                id INTEGER PRIMARY KEY, guild_id INTEGER, match_id INTEGER,
+                ea_match_id TEXT, persona_id TEXT, member_id INTEGER, admin_id INTEGER,
+                old_credit INTEGER, new_credit INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
         # Older imports relied on cleansheetsany. Repair all seasons only
         # when the stored club identifies one side and the opponent scored zero.
         conn.execute("""
             UPDATE ea_player_stats AS p SET clean_sheet=1, pos='goalkeeper'
-            WHERE p.clean_sheet=0 AND lower(trim(p.pos)) IN ('goalkeeper', 'gk')
+            WHERE p.keeper_override IS NULL AND p.clean_sheet=0 AND lower(trim(p.pos)) IN ('goalkeeper', 'gk')
               AND coalesce(p.conceded, 0)=0
               AND EXISTS (
                   SELECT 1 FROM ea_matches AS m
@@ -1985,7 +1995,7 @@ def ea_save_match(guild_id: int, m: dict) -> bool:
                     conn.execute(
                         "UPDATE ea_player_stats SET clean_sheet=1, pos='goalkeeper' "
                         "WHERE guild_id=? AND ea_match_id=? AND persona_id=? "
-                        "AND pos IN ('goalkeeper','gk') AND clean_sheet=0 AND club_name=? "
+                        "AND pos IN ('goalkeeper','gk') AND keeper_override IS NULL AND clean_sheet=0 AND club_name=? "
                         "AND EXISTS (SELECT 1 FROM ea_matches WHERE guild_id=? AND ea_match_id=? "
                         "AND ((club_a=? AND score_b=0) OR (club_b=? AND score_a=0)))",
                         (guild_id, m["match_id"], p["persona_id"], p["club_name"],
@@ -2185,3 +2195,38 @@ def ea_nearby_results(guild_id: int, start: str, end: str):
             (guild_id, start, end),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def correct_keeper_credit(guild_id, match_id, member_id, admin_id, add):
+    """Change one reported NTF game's linked keeper and audit it atomically."""
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        rows = conn.execute("""
+            SELECT p.*, l.persona_id AS linked_id, l.ea_name AS linked_name
+            FROM ea_matches e JOIN ea_player_stats p
+              ON p.guild_id=e.guild_id AND p.ea_match_id=e.ea_match_id
+            JOIN matches m ON m.id=e.ntf_match_id
+            JOIN sessions s ON s.id=m.session_id AND s.guild_id=e.guild_id
+            JOIN ea_links l ON l.guild_id=e.guild_id AND l.discord_id=?
+            WHERE e.guild_id=? AND m.id=? AND m.status='reported'
+              AND lower(trim(p.pos)) IN ('goalkeeper','gk')
+              AND EXISTS (SELECT 1 FROM match_participants t
+                          WHERE t.guild_id=e.guild_id AND t.match_id=m.id AND t.player_id=l.discord_id)
+        """, (member_id, guild_id, match_id)).fetchall()
+        keepers = [r for r in rows if (
+            r["persona_id"] == r["linked_id"] if r["linked_id"] else
+            r["ea_name"].strip().casefold() == r["linked_name"].strip().casefold()
+        )]
+        if len(keepers) != 1:
+            raise ValueError("Could not identify one goalkeeper. Check the NTF match ID, roster, EA link and import.")
+        row = keepers[0]
+        credit = int(bool(add))
+        if row["clean_sheet"] == credit:
+            raise ValueError("Already credited." if add else "No clean sheet to deduct.")
+        key = (guild_id, row["ea_match_id"], row["persona_id"])
+        conn.execute("UPDATE ea_player_stats SET clean_sheet=?, keeper_override=?, pos='goalkeeper' "
+                     "WHERE guild_id=? AND ea_match_id=? AND persona_id=?", (credit, credit, *key))
+        conn.execute("INSERT INTO keeper_corrections "
+                     "(guild_id, ea_match_id, persona_id, match_id, member_id, admin_id, old_credit, new_credit) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (*key, match_id, member_id, admin_id, row["clean_sheet"], credit))
