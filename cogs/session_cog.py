@@ -4,6 +4,7 @@ import random
 import time
 
 import discord
+from typing import Literal
 from discord import app_commands
 from discord.ext import commands
 
@@ -727,6 +728,16 @@ class CaptainPanelView(discord.ui.View):
         remove_btn.callback = self._remove_callback
         self.add_item(remove_btn)
 
+        bench_btn = discord.ui.Button(label="Close / Open Bench", style=discord.ButtonStyle.secondary, emoji="🪑")
+        bench_btn.callback = self._bench_callback
+        self.add_item(bench_btn)
+
+    async def _bench_callback(self, interaction: discord.Interaction):
+        state, team_id = await self._own_team(interaction, "close or open the Bench")
+        if team_id is None:
+            return
+        await self.cog.toggle_bench(interaction, self.session_id)
+
     def sync_sub_buttons(self, teams, turn_team_id=None):
         """Shows whose turn it is on the Add sub button (the turn order runs
         across the whole session, both games). Greyed out when no team can
@@ -832,6 +843,7 @@ class AdminPanelView(discord.ui.View):
             ("Transfer Player", discord.ButtonStyle.primary, "🔄", self._transfer_callback),
             ("Remove Player", discord.ButtonStyle.danger, "❌", self._remove_callback),
             ("Reassign Captain", discord.ButtonStyle.primary, "🎖️", self._reassign_callback),
+            ("Close / Open Bench", discord.ButtonStyle.secondary, "🪑", self._bench_callback),
             ("End Session", discord.ButtonStyle.danger, "🛑", self._end_callback),
         ]:
             btn = discord.ui.Button(label=label, style=style, emoji=emoji)
@@ -872,6 +884,12 @@ class AdminPanelView(discord.ui.View):
             await interaction.response.send_message("Nobody is currently rostered to remove.", ephemeral=True)
             return
         await interaction.response.send_message("Remove who from their team entirely?", view=view, ephemeral=True)
+
+    async def _bench_callback(self, interaction: discord.Interaction):
+        state = await self._state(interaction)
+        if not state:
+            return
+        await self.cog.toggle_bench(interaction, self.session_id)
 
     async def _reassign_callback(self, interaction: discord.Interaction):
         state = await self._state(interaction)
@@ -2327,6 +2345,86 @@ class SessionCog(commands.Cog):
             return  # leave the flag alone so the next roster change tries again
         state["bench_hidden"] = False
 
+    # ---- closing the Bench (Founder, 1 Jan 2027) --------------------------
+    # The overall captains asked for a way to shut the Bench when too many
+    # people troll or keep asking to be subbed in. Closed = hidden from
+    # everyone (so nobody new can find or join it) and its chat switched off.
+    # Captains, ghosts and admins still see it, can join and can type. Anyone
+    # already sitting in it stays (they may be the next sub) but can't type.
+    # Opening puts it back to normal. The closed/open state lives on the
+    # channel itself, so it survives a bot restart.
+
+    @staticmethod
+    def bench_is_closed(guild, bench) -> bool:
+        ow = bench.overwrites.get(guild.default_role) if bench else None
+        return bool(ow is not None and getattr(ow, "view_channel", None) is False)
+
+    async def set_bench_closed(self, guild, session_id, closed: bool, by_id: int) -> str:
+        """Closes or opens the session's Bench. Returns a line for whoever pressed it."""
+        state = self.active_sessions.get(session_id)
+        if not state:
+            return "This session has ended."
+        bench = guild.get_channel(state["bench_channel_id"])
+        if not bench:
+            return "The Bench channel couldn't be found."
+        if self.bench_is_closed(guild, bench) == closed:
+            return f"The Bench is already {'closed' if closed else 'open'}."
+        staff = set()
+        for info in state["teams"].values():
+            if info.get("captain_id"):
+                staff.add(info["captain_id"])
+        staff |= {gh["discord_id"] for gh in db.get_ghosts(guild.id)}
+        try:
+            if closed:
+                await bench.set_permissions(guild.default_role, view_channel=False, connect=False, send_messages=False)
+                for uid in staff:
+                    member = guild.get_member(uid)
+                    if member:
+                        await bench.set_permissions(member, view_channel=True, connect=True, move_members=True, send_messages=True)
+                for role in voice_utils._admin_roles(guild):
+                    await bench.set_permissions(role, view_channel=True, connect=True, move_members=True, send_messages=True)
+                # people already sitting there stay, but can't type; only ones
+                # with no overwrite of their own, so opening can simply remove it
+                kept = []
+                for m in list(bench.members):
+                    if getattr(m, "bot", False) or m.id in staff or m in bench.overwrites:
+                        continue
+                    await bench.set_permissions(m, view_channel=True, connect=True, send_messages=False)
+                    kept.append(m.id)
+                state["bench_kept_ids"] = kept
+            else:
+                await bench.set_permissions(guild.default_role, view_channel=True, connect=True)
+                for role in voice_utils._admin_roles(guild):
+                    await bench.set_permissions(role, view_channel=True, connect=True, move_members=True)
+                for uid in state.pop("bench_kept_ids", []) or []:
+                    member = guild.get_member(uid)
+                    if member:
+                        await bench.set_permissions(member, overwrite=None)
+        except discord.HTTPException:
+            return "⚠️ Discord wouldn't let me change the Bench's permissions. Check the bot's role can manage channels."
+        notice = (f"🔒 **The Bench is closed** by <@{by_id}>. Nobody new can join and the chat is off. "
+                  "If you're already here you can stay — captains will still pull subs from here.") if closed else \
+                 f"🔓 **The Bench is open again** (opened by <@{by_id}>). Anyone can join and chat."
+        try:
+            await bench.send(notice)
+        except (discord.HTTPException, AttributeError):
+            pass
+        await self._log_action(session_id, f"🪑 <@{by_id}> {'closed' if closed else 'opened'} the Bench.")
+        return ("🔒 Bench closed: hidden from everyone except captains, ghosts and admins, and its chat is off. "
+                "Anyone already in it stays and can still be subbed in.") if closed else \
+               "🔓 Bench open: everyone can see it, join it and chat again."
+
+    async def toggle_bench(self, interaction: discord.Interaction, session_id):
+        state = self.active_sessions.get(session_id)
+        if not state:
+            await interaction.response.send_message("This session has ended.", ephemeral=True)
+            return
+        bench = interaction.guild.get_channel(state["bench_channel_id"])
+        closing = not self.bench_is_closed(interaction.guild, bench)
+        await interaction.response.defer(ephemeral=True)
+        text = await self.set_bench_closed(interaction.guild, session_id, closing, interaction.user.id)
+        await interaction.followup.send(text, ephemeral=True)
+
     def _schedule_team_name_sync(self, guild, state, team_id):
         """Keeps a team's voice channel name in step with whether the team is
         at its cap ("<club> - MAX Players") or not ("<club>"). Runs in the
@@ -3471,6 +3569,24 @@ class SessionCog(commands.Cog):
         await leaderboard_utils.refresh_leaderboard_channel(self.bot, guild)
 
     # -------------------------------------------------------------- admin overrides
+    @app_commands.command(name="bench", description="[Captains & admins] Close or open the Bench and its chat for this session")
+    @app_commands.describe(action="close: hide the Bench and turn its chat off · open: back to normal")
+    async def bench(self, interaction: discord.Interaction, action: Literal["close", "open"]):
+        is_admin = interaction.user.guild_permissions.manage_guild
+        mine = [sid for sid, s in self.active_sessions.items()
+                if s["guild_id"] == interaction.guild_id and (is_admin or self.captained_team(s, interaction.user.id) is not None)]
+        if not mine:
+            await interaction.response.send_message(
+                "Only a captain in a running session, or an admin, can do that." if not is_admin else "No session is running.",
+                ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True)
+        lines = []
+        for sid in mine:   # an admin with two sessions running closes/opens both benches
+            text = await self.set_bench_closed(interaction.guild, sid, action == "close", interaction.user.id)
+            lines.append(text if len(mine) == 1 else f"Session #{_num(sid)}: {text}")
+        await interaction.followup.send("\n".join(lines), ephemeral=True)
+
     @app_commands.command(name="force_end_session", description="[Admin] Force-end an active NTF session, no captain needed")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def force_end_session(self, interaction: discord.Interaction):

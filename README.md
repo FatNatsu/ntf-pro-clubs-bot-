@@ -151,6 +151,13 @@ can post this panel; any player can then ready up from it.
    - **🔄 Transfer Player** moves one of **your own** players onto any other
      team with room, including a team in the other game.
    - **❌ Remove Player** takes one of **your own** players off the roster.
+   - **🪑 Close / Open Bench** (also `/bench close|open`, captains and
+     admins): closing hides the Bench from everyone and switches its chat
+     off, for when people troll or keep asking to be subbed in. Captains,
+     ghosts and admins keep full access; anyone already sitting in it stays
+     (and can still be pulled as a sub) but can't type. A notice goes in the
+     Bench chat and the admin log. Opening puts it back to normal. The state
+     is kept on the channel, so it survives a bot restart.
    - A captain can never transfer or remove another team's player; admins
      can, from the admin panel (below).
    - In League a transfer only fills a team to 6 — the 7th seat only ever
@@ -189,7 +196,7 @@ can post this panel; any player can then ready up from it.
     session starts the bot posts there: a pinned **live status** message
     (each game in the current round: waiting / LIVE / finished with the
     score) and an **admin panel** — Pull Sub For Team, Transfer Player,
-    Remove Player, Reassign Captain and **🛑 End Session**. Every action
+    Remove Player, Reassign Captain, **🪑 Close / Open Bench** and **🛑 End Session**. Every action
     during the session (subs, transfers, removals, captain changes, matches
     going live, results, undos) is logged underneath, as before. Ending the
     session is admin-only; captains no longer have that button. If a server

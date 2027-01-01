@@ -84,7 +84,7 @@ async def league():
     assert all(str(sid) in k.name for k in c) and " vs " in c[1].name, [k.name for k in c]
     al = x["adminlog"].messages
     assert "Session #" in al[0].content and al[1].pinned and len(al[1].embeds[-1].fields) == 2 and isinstance(al[2].view, S.AdminPanelView), [m.content for m in al]
-    assert [b.label for b in al[2].view.children][-1] == "End Session" and len(al[2].view.children) == 5
+    assert [b.label for b in al[2].view.children][-1] == "End Session" and len(al[2].view.children) == 6
     assert x["progress"].messages == [], "nothing should be posted to the old in-progress channel"
     sq = g.get_channel(st["sub_queue_channel_id"]); assert len(sq.messages) == 1 and sq.can_see(regular)
 
